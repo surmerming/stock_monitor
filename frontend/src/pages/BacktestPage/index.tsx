@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { createChart, ColorType, CrosshairMode, LineSeries } from 'lightweight-charts';
-import type { BacktestResult, BacktestTrade } from '../../types';
+import type { BacktestResult, BacktestTrade, TBacktestResult } from '../../types';
 import { formatTurnover } from '../../utils/format';
 import { apiFetch } from '../../utils/apiFetch';
 import {
@@ -40,6 +40,52 @@ export default function BacktestPage() {
   const [error, setError] = useState('');
   const [activePreset, setActivePreset] = useState(BACKTEST_PRESET_STRATEGIES[0].name);
   const chartContainerRef = useRef<HTMLDivElement>(null);
+
+  // 做T参数回测
+  const [tSymbol, setTSymbol] = useState('159915');
+  const [tStart, setTStart] = useState(defaults.start);
+  const [tEnd, setTEnd] = useState(defaults.end);
+  const [tPullback, setTPullback] = useState(2);
+  const [tTarget, setTTarget] = useState(2);
+  const [tStop, setTStop] = useState(1.5);
+  const [tMaxHold, setTMaxHold] = useState(3);
+  const [tShrink, setTShrink] = useState(true);
+  const [tShares, setTShares] = useState(2000);
+  const [tLoading, setTLoading] = useState(false);
+  const [tResult, setTResult] = useState<TBacktestResult | null>(null);
+  const [tError, setTError] = useState('');
+
+  const runT = useCallback(async () => {
+    setTLoading(true);
+    setTError('');
+    try {
+      const res = await apiFetch('/api/backtest/t-strategy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: tSymbol,
+          startDate: tStart,
+          endDate: tEnd,
+          pullbackPct: tPullback,
+          targetPct: tTarget,
+          stopPct: tStop,
+          maxHoldDays: tMaxHold,
+          requireShrink: tShrink,
+          tShares,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || `回测失败 (${res.status})`);
+      }
+      setTResult(await res.json());
+    } catch (e: any) {
+      setTError(e.message || '回测失败');
+      setTResult(null);
+    } finally {
+      setTLoading(false);
+    }
+  }, [tSymbol, tStart, tEnd, tPullback, tTarget, tStop, tMaxHold, tShrink, tShares]);
 
   const addFilter = () => {
     setFilters([...filters, { field: 'macdGoldenCross', operator: 'gte', value: 1 }]);
@@ -410,6 +456,153 @@ export default function BacktestPage() {
                       <TradeRow key={i} trade={t} index={i + 1} />
                     ))}
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* T-Strategy Backtest */}
+          <div
+            className="bt-config"
+            style={{
+              marginTop: 24,
+              borderTop: '1px solid rgba(255,255,255,0.08)',
+              paddingTop: 20,
+            }}
+          >
+            <h3 className="bt-result__title" style={{ marginBottom: 12 }}>
+              做T参数回测（低吸回踩MA20 → 达标高抛）
+            </h3>
+            <div className="bt-config__row">
+              <label className="bt-config__label">代码</label>
+              <input
+                className="bt-config__input"
+                value={tSymbol}
+                onChange={(e) => setTSymbol(e.target.value.toUpperCase())}
+                placeholder="如 159915 / 00700"
+              />
+              <label className="bt-config__label">开始日期</label>
+              <input
+                className="bt-config__input"
+                type="date"
+                value={tStart}
+                onChange={(e) => setTStart(e.target.value)}
+              />
+              <label className="bt-config__label">结束日期</label>
+              <input
+                className="bt-config__input"
+                type="date"
+                value={tEnd}
+                onChange={(e) => setTEnd(e.target.value)}
+              />
+            </div>
+            <div className="bt-config__row" style={{ marginTop: 10 }}>
+              <label className="bt-config__label">低吸回踩%</label>
+              <input
+                className="bt-config__input bt-config__input--sm"
+                type="number"
+                value={tPullback}
+                onChange={(e) => setTPullback(+e.target.value)}
+              />
+              <label className="bt-config__label">T目标%</label>
+              <input
+                className="bt-config__input bt-config__input--sm"
+                type="number"
+                value={tTarget}
+                onChange={(e) => setTTarget(+e.target.value)}
+              />
+              <label className="bt-config__label">T止损%</label>
+              <input
+                className="bt-config__input bt-config__input--sm"
+                type="number"
+                value={tStop}
+                onChange={(e) => setTStop(+e.target.value)}
+              />
+              <label className="bt-config__label">最长持有</label>
+              <input
+                className="bt-config__input bt-config__input--sm"
+                type="number"
+                value={tMaxHold}
+                onChange={(e) => setTMaxHold(+e.target.value)}
+              />
+              <label className="bt-config__label">每笔股数</label>
+              <input
+                className="bt-config__input bt-config__input--sm"
+                type="number"
+                value={tShares}
+                onChange={(e) => setTShares(+e.target.value)}
+              />
+              <label
+                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+              >
+                <input
+                  type="checkbox"
+                  checked={tShrink}
+                  onChange={(e) => setTShrink(e.target.checked)}
+                />
+                要求缩量
+              </label>
+              <button
+                className="bt-page__run"
+                onClick={runT}
+                disabled={tLoading || !tSymbol.trim()}
+                style={{ marginLeft: 'auto' }}
+              >
+                {tLoading ? '回测中...' : '运行做T回测'}
+              </button>
+            </div>
+            {tError && <div className="bt-page__error">{tError}</div>}
+          </div>
+
+          {tResult && (
+            <div className="bt-result" style={{ marginTop: 16 }}>
+              <h3 className="bt-result__title">
+                {tResult.symbolName} 做T结果（共 {tResult.stats.tCount} 次T）
+              </h3>
+              <div className="bt-stats">
+                <StatCard label="T胜率" value={`${tResult.stats.winRate.toFixed(1)}%`} />
+                <StatCard
+                  label="平均每次T"
+                  value={`${tResult.stats.avgPnlPercent >= 0 ? '+' : ''}${tResult.stats.avgPnlPercent.toFixed(2)}%`}
+                />
+                <StatCard
+                  label={`T累计盈亏(每笔${tResult.stats.tShares}股)`}
+                  value={formatTurnover(tResult.stats.totalProfit)}
+                />
+                <StatCard
+                  label="买入持有同期"
+                  value={`${tResult.stats.buyHoldReturn >= 0 ? '+' : ''}${tResult.stats.buyHoldReturn.toFixed(1)}%`}
+                />
+                <StatCard
+                  label="组合最大回撤"
+                  value={`${tResult.stats.maxDrawdown.toFixed(1)}%`}
+                />
+                <StatCard
+                  label="止损/达标/超时"
+                  value={`${tResult.stats.reasons.t_stop ?? 0}/${
+                    tResult.stats.reasons.t_target ?? 0
+                  }/${tResult.stats.reasons.t_timeout ?? 0}`}
+                />
+              </div>
+              {tResult.trades.length > 0 && (
+                <div className="bt-trades">
+                  <div className="bt-trades__head">
+                    <span className="bt-trades__col bt-trades__col--idx">#</span>
+                    <span className="bt-trades__col bt-trades__col--date">买入日期</span>
+                    <span className="bt-trades__col bt-trades__col--price">买入价</span>
+                    <span className="bt-trades__col bt-trades__col--date">卖出日期</span>
+                    <span className="bt-trades__col bt-trades__col--price">卖出价</span>
+                    <span className="bt-trades__col bt-trades__col--pnl">盈亏%</span>
+                    <span className="bt-trades__col bt-trades__col--pnl">盈亏额</span>
+                    <span className="bt-trades__col bt-trades__col--hold">持有天</span>
+                    <span className="bt-trades__col bt-trades__col--reason">退出原因</span>
+                  </div>
+                  {tResult.trades
+                    .slice(-50)
+                    .reverse()
+                    .map((t, i) => (
+                      <TradeRow key={`${t.entryDate}-${i}`} trade={t} index={i + 1} />
+                    ))}
                 </div>
               )}
             </div>

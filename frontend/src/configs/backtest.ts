@@ -75,4 +75,7 @@ export const EXIT_LABELS: Record<string, string> = {
   take_profit: '止盈',
   max_hold: '持仓到期',
   end: '回测结束',
+  t_target: 'T达标',
+  t_stop: 'T止损',
+  t_timeout: 'T超时',
 };

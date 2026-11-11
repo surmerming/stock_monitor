@@ -7,6 +7,8 @@ import { DailyReviewRun } from './run.entity';
 import { DailyReviewService } from './daily-review.service';
 import { DailyReviewController } from './daily-review.controller';
 import { JWT_SECRET } from '../auth/auth.constants';
+import { TradeModule } from '../trade/trade.module';
+import { QuoteEngineModule } from '../quote-engine/quote-engine.module';
 
 @Module({
   imports: [
@@ -16,6 +18,9 @@ import { JWT_SECRET } from '../auth/auth.constants';
       secret: JWT_SECRET,
       signOptions: { expiresIn: '1h' },
     }),
+    // 复盘时注入真实持仓、交易日志与最新行情
+    TradeModule,
+    QuoteEngineModule,
   ],
   providers: [DailyReviewService],
   controllers: [DailyReviewController],

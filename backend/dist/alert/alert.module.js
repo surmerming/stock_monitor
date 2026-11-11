@@ -22,7 +22,7 @@ exports.AlertModule = AlertModule = __decorate([
         imports: [typeorm_1.TypeOrmModule.forFeature([alert_rule_entity_1.AlertRule, alert_history_entity_1.AlertHistory])],
         providers: [alert_service_1.AlertService, alert_engine_service_1.AlertEngineService],
         controllers: [alert_controller_1.AlertController],
-        exports: [alert_engine_service_1.AlertEngineService],
+        exports: [alert_service_1.AlertService, alert_engine_service_1.AlertEngineService],
     })
 ], AlertModule);
 //# sourceMappingURL=alert.module.js.map

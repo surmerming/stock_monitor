@@ -181,7 +181,15 @@ export interface BacktestTrade {
   pnl: number;
   pnlPercent: number;
   holdDays: number;
-  exitReason: 'signal' | 'stop_loss' | 'take_profit' | 'max_hold' | 'end';
+  exitReason:
+    | 'signal'
+    | 'stop_loss'
+    | 'take_profit'
+    | 'max_hold'
+    | 'end'
+    | 't_target'
+    | 't_stop'
+    | 't_timeout';
 }
 
 export interface BacktestStats {
@@ -206,6 +214,25 @@ export interface BacktestResult {
   equity: { date: string; value: number }[];
   benchmark: { date: string; value: number }[];
   stats: BacktestStats;
+}
+
+// =================== 做T参数回测 ===================
+
+export interface TBacktestResult {
+  symbol: string;
+  symbolName: string;
+  trades: BacktestTrade[];
+  stats: {
+    tCount: number;
+    winRate: number;
+    avgPnlPercent: number;
+    totalProfit: number;
+    cumTPct: number;
+    buyHoldReturn: number;
+    maxDrawdown: number;
+    reasons: Record<string, number>;
+    tShares: number;
+  };
 }
 
 // =================== Sector Rotation ===================

@@ -39,6 +39,8 @@ export class DailyReview {
     syncedAt?: string;
     fileSize?: number;
     originalFileName?: string;
+    /** 次日交易计划（结构化），供下一份复盘自动对账 */
+    plan?: Record<string, any> | null;
   } | null;
 
   @CreateDateColumn()

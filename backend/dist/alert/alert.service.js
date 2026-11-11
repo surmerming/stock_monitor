@@ -29,6 +29,12 @@ let AlertService = class AlertService {
     findEnabledRules() {
         return this.ruleRepo.find({ where: { enabled: true }, order: { createdAt: 'ASC' } });
     }
+    findGuardRules() {
+        return this.ruleRepo.find({ where: { source: 'position_guard' } });
+    }
+    deleteRules(ids) {
+        return this.ruleRepo.delete(ids).then(() => undefined);
+    }
     createRule(userId, data) {
         return this.ruleRepo.save(this.ruleRepo.create({ ...data, userId }));
     }

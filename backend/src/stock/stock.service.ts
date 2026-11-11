@@ -78,9 +78,13 @@ export class StockService {
 
     if (/^(sh|sz|bj)?\d{6}$/i.test(trimmed)) {
       const code = s.replace(/^(sh|sz|bj)/, '');
-      if (code.startsWith('6')) {
+      if (code.startsWith('6') || code.startsWith('5')) {
         return { akshare: `SH${code}`, display: `SH${code}`, market: 'A股' };
-      } else if (code.startsWith('0') || code.startsWith('3')) {
+      } else if (
+        code.startsWith('0') ||
+        code.startsWith('3') ||
+        code.startsWith('1')
+      ) {
         return { akshare: `SZ${code}`, display: `SZ${code}`, market: 'A股' };
       } else if (code.startsWith('4') || code.startsWith('8')) {
         return { akshare: `BJ${code}`, display: `BJ${code}`, market: 'A股' };

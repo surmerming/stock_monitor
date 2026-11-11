@@ -8,6 +8,7 @@ export declare class AlertRule {
     triggered: boolean;
     lastTriggeredAt: Date | null;
     cooldownMinutes: number;
+    source: string;
     createdAt: Date;
     updatedAt: Date;
 }

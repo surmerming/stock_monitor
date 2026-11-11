@@ -42,6 +42,11 @@ export class TradeController {
     return this.tradeService.getHoldings(req.user.userId, keyword);
   }
 
+  @Get('positions')
+  async getPositions(@Request() req: any) {
+    return this.tradeService.getPositionsWithLots(req.user.userId);
+  }
+
   @Get('lots')
   async getLots(
     @Request() req: any,

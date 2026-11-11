@@ -10,6 +10,6 @@ import { AlertController } from './alert.controller';
   imports: [TypeOrmModule.forFeature([AlertRule, AlertHistory])],
   providers: [AlertService, AlertEngineService],
   controllers: [AlertController],
-  exports: [AlertEngineService],
+  exports: [AlertService, AlertEngineService],
 })
 export class AlertModule {}

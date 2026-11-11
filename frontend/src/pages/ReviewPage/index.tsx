@@ -11,11 +11,10 @@ import SectorRanking from './SectorRanking';
 import ReviewTable from './ReviewTable';
 import StockReviewPanel from './StockReviewPanel';
 import TradeJournal from './TradeJournal';
-import ReviewNotes from './ReviewNotes';
 import ReviewCalendar from './ReviewCalendar';
 import './style.less';
 
-type TabKey = 'overview' | 'stocks' | 'journal' | 'notes' | 'calendar';
+type TabKey = 'overview' | 'stocks' | 'journal' | 'calendar';
 
 export default function ReviewPage() {
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
@@ -96,7 +95,6 @@ export default function ReviewPage() {
     { key: 'overview', label: '复盘总览' },
     { key: 'stocks', label: '个股复盘' },
     { key: 'journal', label: '交易日志' },
-    { key: 'notes', label: '复盘笔记' },
     { key: 'calendar', label: '复盘日历' },
   ];
 
@@ -156,7 +154,6 @@ export default function ReviewPage() {
         )}
 
         {activeTab === 'journal' && <TradeJournal />}
-        {activeTab === 'notes' && <ReviewNotes />}
         {activeTab === 'calendar' && <ReviewCalendar />}
       </div>
     </div>

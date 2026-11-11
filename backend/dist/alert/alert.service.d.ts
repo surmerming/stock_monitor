@@ -7,6 +7,8 @@ export declare class AlertService {
     constructor(ruleRepo: Repository<AlertRule>, historyRepo: Repository<AlertHistory>);
     findAllRules(userId: number): Promise<AlertRule[]>;
     findEnabledRules(): Promise<AlertRule[]>;
+    findGuardRules(): Promise<AlertRule[]>;
+    deleteRules(ids: number[]): Promise<void>;
     createRule(userId: number, data: Partial<AlertRule>): Promise<AlertRule>;
     updateRule(userId: number, id: number, data: Partial<AlertRule>): Promise<AlertRule | null>;
     deleteRule(userId: number, id: number): Promise<boolean>;

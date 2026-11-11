@@ -19,6 +19,15 @@ export class AlertService {
     return this.ruleRepo.find({ where: { enabled: true }, order: { createdAt: 'ASC' } });
   }
 
+  /** 持仓守护自动生成的规则（随持仓批次增删自动同步） */
+  findGuardRules(): Promise<AlertRule[]> {
+    return this.ruleRepo.find({ where: { source: 'position_guard' } });
+  }
+
+  deleteRules(ids: number[]): Promise<void> {
+    return this.ruleRepo.delete(ids).then(() => undefined);
+  }
+
   createRule(userId: number, data: Partial<AlertRule>): Promise<AlertRule> {
     return this.ruleRepo.save(this.ruleRepo.create({ ...data, userId }));
   }

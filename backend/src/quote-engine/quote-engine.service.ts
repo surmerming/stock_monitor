@@ -3,6 +3,8 @@ import { Observable, Subject } from 'rxjs';
 import { StockService, StockQuote } from '../stock/stock.service';
 import { WatchlistService } from '../watchlist/watchlist.service';
 import { AlertEngineService } from '../alert/alert-engine.service';
+import { AlertService } from '../alert/alert.service';
+import { TradeService } from '../trade/trade.service';
 import { getMarketSessions, getPollingInterval, MarketSession } from './market-hours';
 
 interface SseEvent {
@@ -124,6 +126,8 @@ export class QuoteEngineService implements OnModuleInit, OnModuleDestroy {
     private readonly stockService: StockService,
     private readonly watchlistService: WatchlistService,
     private readonly alertEngine: AlertEngineService,
+    private readonly alertService: AlertService,
+    private readonly tradeService: TradeService,
   ) {}
 
   async onModuleInit() {
@@ -150,10 +154,19 @@ export class QuoteEngineService implements OnModuleInit, OnModuleDestroy {
       const watchlistItems = await this.watchlistService.findAllSymbols();
       const watchlistSymbols = watchlistItems.map((item) => item.symbol);
 
+      // 持仓代码也必须订阅，否则持仓表会出现现价为“-”的缺口
+      let tradedSymbols: string[] = [];
+      try {
+        tradedSymbols = await this.tradeService.findAllTradedSymbols();
+      } catch (err) {
+        this.logger.warn(`加载持仓代码失败: ${err.message}`);
+      }
+
       const allSymbols = [
         ...QuoteEngineService.MARKET_INDICES,
         ...QuoteEngineService.INDUSTRY_ETFS,
         ...watchlistSymbols,
+        ...tradedSymbols,
       ];
       const uniqueSymbols = [...new Set(allSymbols)];
 
@@ -177,6 +190,12 @@ export class QuoteEngineService implements OnModuleInit, OnModuleDestroy {
       } catch (err) {
         this.logger.error(`Alert engine error: ${err.message}`);
       }
+
+      try {
+        await this.syncPositionGuards();
+      } catch (err) {
+        this.logger.warn(`Position guard sync error: ${err.message}`);
+      }
     } catch (err) {
       this.logger.error(`Quote engine tick error: ${err.message}`);
     }
@@ -190,6 +209,113 @@ export class QuoteEngineService implements OnModuleInit, OnModuleDestroy {
 
   getSnapshot(): Record<string, StockQuote> {
     return Object.fromEntries(this.cache);
+  }
+
+  /**
+   * 保证指定代码有行情：缓存缺失时按需拉取。
+   * 每日复盘/持仓风控使用，避免定时器未 tick 时拿到空价格。
+   */
+  async ensureQuotes(symbols: string[]): Promise<Record<string, StockQuote>> {
+    const snapshot = this.getSnapshot();
+    const missing = symbols.filter(
+      (s) => !snapshot[s.toUpperCase()] && !snapshot[s],
+    );
+    if (!missing.length) return snapshot;
+    try {
+      const fetched = await this.stockService.fetchQuotesBatch(missing);
+      const merged = { ...snapshot };
+      fetched.forEach((quote, symbol) => {
+        merged[symbol] = quote;
+      });
+      return merged;
+    } catch (err) {
+      this.logger.warn(`按需拉取行情失败: ${err.message}`);
+      return snapshot;
+    }
+  }
+
+  private lastGuardSyncAt = 0;
+
+  /**
+   * 持仓守护：把每个持仓批次的止盈/止损价同步为价格告警规则。
+   * 每 5 分钟一次；批次清仓或价格变更后自动增删（source=position_guard）。
+   * 触发后走既有告警链路（历史记录 + SSE 推送）。
+   */
+  private async syncPositionGuards(): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastGuardSyncAt < 5 * 60 * 1000) return;
+    this.lastGuardSyncAt = now;
+
+    interface DesiredGuard {
+      userId: number;
+      symbol: string;
+      type: 'price_below' | 'price_above';
+      threshold: number;
+    }
+
+    const desired: DesiredGuard[] = [];
+    for (const userId of await this.tradeService.findDistinctUserIds()) {
+      const positions = await this.tradeService.getPositionsWithLots(userId);
+      for (const p of positions) {
+        for (const lot of p.lots) {
+          if (lot.remaining <= 0) continue;
+          if (lot.stopLoss != null) {
+            desired.push({
+              userId,
+              symbol: p.symbol,
+              type: 'price_below',
+              threshold: Number(lot.stopLoss),
+            });
+          }
+          if (lot.takeProfit != null) {
+            desired.push({
+              userId,
+              symbol: p.symbol,
+              type: 'price_above',
+              threshold: Number(lot.takeProfit),
+            });
+          }
+        }
+      }
+    }
+
+    const keyOf = (userId: number, symbol: string, type: string, threshold: number) =>
+      `${userId}|${symbol}|${type}|${threshold.toFixed(4)}`;
+
+    const uniq = new Map<string, DesiredGuard>();
+    for (const d of desired) {
+      uniq.set(keyOf(d.userId, d.symbol, d.type, d.threshold), d);
+    }
+
+    const existing = await this.alertService.findGuardRules();
+    const desiredKeys = new Set(uniq.keys());
+    const stale = existing.filter(
+      (r) => !desiredKeys.has(keyOf(r.userId, r.symbol, r.type, Number(r.threshold))),
+    );
+    if (stale.length) {
+      await this.alertService.deleteRules(stale.map((r) => r.id));
+    }
+
+    const existingKeys = new Set(
+      existing.map((r) => keyOf(r.userId, r.symbol, r.type, Number(r.threshold))),
+    );
+    let created = 0;
+    for (const [key, d] of uniq) {
+      if (existingKeys.has(key)) continue;
+      await this.alertService.createRule(d.userId, {
+        symbol: d.symbol,
+        type: d.type,
+        threshold: d.threshold,
+        enabled: true,
+        cooldownMinutes: 240,
+        source: 'position_guard',
+      });
+      created++;
+    }
+
+    if (created || stale.length) {
+      this.logger.log(`Position guards synced: +${created} -${stale.length}`);
+    }
   }
 
   getMarketStatus(): MarketSession[] {

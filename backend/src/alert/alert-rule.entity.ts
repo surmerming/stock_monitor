@@ -35,6 +35,10 @@ export class AlertRule {
   @Column({ default: 30 })
   cooldownMinutes: number;
 
+  /** manual=用户手建；position_guard=持仓批次止盈止损自动守护 */
+  @Column({ length: 20, default: 'manual' })
+  source: string;
+
   @CreateDateColumn()
   createdAt: Date;
 

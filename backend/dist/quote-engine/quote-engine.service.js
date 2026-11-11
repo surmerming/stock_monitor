@@ -16,18 +16,23 @@ const rxjs_1 = require("rxjs");
 const stock_service_1 = require("../stock/stock.service");
 const watchlist_service_1 = require("../watchlist/watchlist.service");
 const alert_engine_service_1 = require("../alert/alert-engine.service");
+const alert_service_1 = require("../alert/alert.service");
+const trade_service_1 = require("../trade/trade.service");
 const market_hours_1 = require("./market-hours");
 let QuoteEngineService = QuoteEngineService_1 = class QuoteEngineService {
-    constructor(stockService, watchlistService, alertEngine) {
+    constructor(stockService, watchlistService, alertEngine, alertService, tradeService) {
         this.stockService = stockService;
         this.watchlistService = watchlistService;
         this.alertEngine = alertEngine;
+        this.alertService = alertService;
+        this.tradeService = tradeService;
         this.logger = new common_1.Logger(QuoteEngineService_1.name);
         this.cache = new Map();
         this.updateSubject = new rxjs_1.Subject();
         this.alertSubject = new rxjs_1.Subject();
         this.timer = null;
         this.running = false;
+        this.lastGuardSyncAt = 0;
     }
     async onModuleInit() {
         this.running = true;
@@ -50,10 +55,18 @@ let QuoteEngineService = QuoteEngineService_1 = class QuoteEngineService {
         try {
             const watchlistItems = await this.watchlistService.findAllSymbols();
             const watchlistSymbols = watchlistItems.map((item) => item.symbol);
+            let tradedSymbols = [];
+            try {
+                tradedSymbols = await this.tradeService.findAllTradedSymbols();
+            }
+            catch (err) {
+                this.logger.warn(`加载持仓代码失败: ${err.message}`);
+            }
             const allSymbols = [
                 ...QuoteEngineService_1.MARKET_INDICES,
                 ...QuoteEngineService_1.INDUSTRY_ETFS,
                 ...watchlistSymbols,
+                ...tradedSymbols,
             ];
             const uniqueSymbols = [...new Set(allSymbols)];
             this.logger.debug(`Fetching ${uniqueSymbols.length} symbols`);
@@ -74,6 +87,12 @@ let QuoteEngineService = QuoteEngineService_1 = class QuoteEngineService {
             catch (err) {
                 this.logger.error(`Alert engine error: ${err.message}`);
             }
+            try {
+                await this.syncPositionGuards();
+            }
+            catch (err) {
+                this.logger.warn(`Position guard sync error: ${err.message}`);
+            }
         }
         catch (err) {
             this.logger.error(`Quote engine tick error: ${err.message}`);
@@ -84,6 +103,85 @@ let QuoteEngineService = QuoteEngineService_1 = class QuoteEngineService {
     }
     getSnapshot() {
         return Object.fromEntries(this.cache);
+    }
+    async ensureQuotes(symbols) {
+        const snapshot = this.getSnapshot();
+        const missing = symbols.filter((s) => !snapshot[s.toUpperCase()] && !snapshot[s]);
+        if (!missing.length)
+            return snapshot;
+        try {
+            const fetched = await this.stockService.fetchQuotesBatch(missing);
+            const merged = { ...snapshot };
+            fetched.forEach((quote, symbol) => {
+                merged[symbol] = quote;
+            });
+            return merged;
+        }
+        catch (err) {
+            this.logger.warn(`按需拉取行情失败: ${err.message}`);
+            return snapshot;
+        }
+    }
+    async syncPositionGuards() {
+        const now = Date.now();
+        if (now - this.lastGuardSyncAt < 5 * 60 * 1000)
+            return;
+        this.lastGuardSyncAt = now;
+        const desired = [];
+        for (const userId of await this.tradeService.findDistinctUserIds()) {
+            const positions = await this.tradeService.getPositionsWithLots(userId);
+            for (const p of positions) {
+                for (const lot of p.lots) {
+                    if (lot.remaining <= 0)
+                        continue;
+                    if (lot.stopLoss != null) {
+                        desired.push({
+                            userId,
+                            symbol: p.symbol,
+                            type: 'price_below',
+                            threshold: Number(lot.stopLoss),
+                        });
+                    }
+                    if (lot.takeProfit != null) {
+                        desired.push({
+                            userId,
+                            symbol: p.symbol,
+                            type: 'price_above',
+                            threshold: Number(lot.takeProfit),
+                        });
+                    }
+                }
+            }
+        }
+        const keyOf = (userId, symbol, type, threshold) => `${userId}|${symbol}|${type}|${threshold.toFixed(4)}`;
+        const uniq = new Map();
+        for (const d of desired) {
+            uniq.set(keyOf(d.userId, d.symbol, d.type, d.threshold), d);
+        }
+        const existing = await this.alertService.findGuardRules();
+        const desiredKeys = new Set(uniq.keys());
+        const stale = existing.filter((r) => !desiredKeys.has(keyOf(r.userId, r.symbol, r.type, Number(r.threshold))));
+        if (stale.length) {
+            await this.alertService.deleteRules(stale.map((r) => r.id));
+        }
+        const existingKeys = new Set(existing.map((r) => keyOf(r.userId, r.symbol, r.type, Number(r.threshold))));
+        let created = 0;
+        for (const [key, d] of uniq) {
+            if (existingKeys.has(key))
+                continue;
+            await this.alertService.createRule(d.userId, {
+                symbol: d.symbol,
+                type: d.type,
+                threshold: d.threshold,
+                enabled: true,
+                cooldownMinutes: 240,
+                source: 'position_guard',
+            });
+            created++;
+        }
+        if (created || stale.length) {
+            this.logger.log(`Position guards synced: +${created} -${stale.length}`);
+        }
     }
     getMarketStatus() {
         return (0, market_hours_1.getMarketSessions)();
@@ -228,6 +326,8 @@ exports.QuoteEngineService = QuoteEngineService = QuoteEngineService_1 = __decor
     (0, common_1.Injectable)(),
     __metadata("design:paramtypes", [stock_service_1.StockService,
         watchlist_service_1.WatchlistService,
-        alert_engine_service_1.AlertEngineService])
+        alert_engine_service_1.AlertEngineService,
+        alert_service_1.AlertService,
+        trade_service_1.TradeService])
 ], QuoteEngineService);
 //# sourceMappingURL=quote-engine.service.js.map

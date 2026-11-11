@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { JwtService } from '@nestjs/jwt';
-import { Repository } from 'typeorm';
+import { LessThan, Repository } from 'typeorm';
 import { spawn } from 'child_process';
 import { existsSync, mkdtempSync, writeFileSync, openSync, rmSync } from 'fs';
 import { join, resolve } from 'path';
@@ -9,6 +9,10 @@ import { tmpdir } from 'os';
 import { DailyReviewConfig } from './config.entity';
 import { DailyReview } from './review.entity';
 import { DailyReviewRun, RunStatus } from './run.entity';
+import { TradeService, PositionView } from '../trade/trade.service';
+import { QuoteEngineService } from '../quote-engine/quote-engine.service';
+import { StockQuote } from '../stock/stock.service';
+import { Trade } from '../trade/trade.entity';
 
 export interface DailyReviewConfigDto {
   key: string;
@@ -48,6 +52,8 @@ export class DailyReviewService {
     @InjectRepository(DailyReviewRun)
     private readonly runRepo: Repository<DailyReviewRun>,
     private readonly jwtService: JwtService,
+    private readonly tradeService: TradeService,
+    private readonly quoteEngineService: QuoteEngineService,
   ) {}
 
   // ===================== 配置（每日复盘.md / 我的持仓.md） =====================
@@ -119,6 +125,7 @@ export class DailyReviewService {
       runnerCommand: body.meta?.runnerCommand,
       generatedAt: body.meta?.generatedAt ?? new Date().toISOString(),
       fileSize: body.content.length,
+      plan: body.meta?.plan ?? row?.meta?.plan ?? null,
     };
     if (row) {
       row.content = body.content;
@@ -213,17 +220,40 @@ export class DailyReviewService {
       { expiresIn: '1h' },
     );
 
-    // 准备 prompt/holdings 临时文件供 runner 读取
+    // 准备 prompt / 自选池 / 实盘数据临时文件供 runner 读取
     let runDir: string;
     try {
       const prompt = (await this.getConfig(userId, 'daily_review_prompt'))?.content ?? '';
       const holdings = (await this.getConfig(userId, 'holdings'))?.content ?? '';
+      const [trades, positions] = await Promise.all([
+        this.tradeService.findAll(userId, {
+          startDate: this.shiftDate(date, -14),
+          endDate: date,
+        }),
+        this.tradeService.getPositionsWithLots(userId),
+      ]);
+      const quotes = await this.quoteEngineService.ensureQuotes(
+        positions.map((p) => p.symbol),
+      );
+      const previousReview = await this.reviewRepo.findOne({
+        where: { userId, date: LessThan(date) },
+        order: { date: 'DESC' },
+      });
+
       runDir = mkdtempSync(join(tmpdir(), 'dr-runner-'));
       const promptFile = join(runDir, 'prompt.md');
       const holdingsFile = join(runDir, 'holdings.md');
+      const tradesFile = join(runDir, 'trades.md');
+      const positionsFile = join(runDir, 'positions.md');
+      const planFile = join(runDir, 'plan.md');
+      const riskFile = join(runDir, 'risk.md');
       const stderrFile = join(runDir, 'stderr.log');
       writeFileSync(promptFile, prompt, 'utf8');
       writeFileSync(holdingsFile, holdings, 'utf8');
+      writeFileSync(tradesFile, this.buildTradesMarkdown(trades), 'utf8');
+      writeFileSync(positionsFile, this.buildPositionsMarkdown(positions, quotes), 'utf8');
+      writeFileSync(planFile, this.buildPlanMarkdown(previousReview), 'utf8');
+      writeFileSync(riskFile, this.buildRiskMarkdown(positions, quotes), 'utf8');
 
       const args = [
         `--run-id=${saved.id}`,
@@ -233,6 +263,10 @@ export class DailyReviewService {
         `--token=${runnerToken}`,
         `--prompt-file=${promptFile}`,
         `--holdings-file=${holdingsFile}`,
+        `--trades-file=${tradesFile}`,
+        `--positions-file=${positionsFile}`,
+        `--plan-file=${planFile}`,
+        `--risk-file=${riskFile}`,
       ];
 
       const child = spawn(runnerPath, args, {
@@ -293,5 +327,216 @@ export class DailyReviewService {
       finishedAt: r.finishedAt,
       createdAt: r.createdAt,
     };
+  }
+
+  // ===================== 实盘上下文（注入 runner） =====================
+
+  private shiftDate(date: string, days: number): string {
+    const d = new Date(`${date}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+
+  private fmt(value: number | null | undefined, digits = 2): string {
+    if (value == null || !Number.isFinite(Number(value))) return '-';
+    const n = Number(value);
+    const d = digits ?? (Math.abs(n) >= 10 ? 2 : 3);
+    return n.toFixed(d);
+  }
+
+  private formatDateTime(value: string | Date): string {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  private quoteFor(
+    quotes: Record<string, StockQuote>,
+    symbol: string,
+  ): StockQuote | null {
+    return quotes[symbol.toUpperCase()] ?? quotes[symbol] ?? null;
+  }
+
+  /** 按代码类型给出分层止损上限 */
+  private stopCap(symbol: string): number {
+    const s = symbol.toUpperCase();
+    if (/^(15|51|56|58)\d{4}$/.test(s)) return 0.03; // A股宽基/行业ETF
+    if (/^\d{5}$/.test(s)) return 0.07; // 港股
+    if (/^(300|688)/.test(s)) return 0.07; // A股成长/科创
+    if (/^[A-Z]+$/.test(s)) return 0.07; // 美股
+    return 0.05; // A股蓝筹
+  }
+
+  private buildTradesMarkdown(trades: Trade[]): string {
+    if (!trades.length) return '_最近 14 天无成交记录_';
+    const lines = [
+      '| 时间 | 代码 | 名称 | 方向 | 价格 | 数量 | 金额 | 止盈 | 止损 | 备注 |',
+      '|---|---|---|---|---|---|---|---|---|---|',
+    ];
+    for (const t of trades) {
+      const price = Number(t.price);
+      const qty = Number(t.quantity);
+      lines.push(
+        `| ${this.formatDateTime(t.tradeTime)} | ${t.symbol} | ${t.stockName ?? ''} | ${
+          t.direction === 'BUY' ? '买入' : '卖出'
+        } | ${this.fmt(price, 3)} | ${qty} | ${this.fmt(price * qty, 0)} | ${
+          t.takeProfit != null ? this.fmt(Number(t.takeProfit), 3) : '-'
+        } | ${t.stopLoss != null ? this.fmt(Number(t.stopLoss), 3) : '-'} | ${(t.notes ?? '')
+          .replace(/\|/g, '/')
+          .replace(/\s+/g, ' ')} |`,
+      );
+    }
+    return lines.join('\n');
+  }
+
+  private buildPositionsMarkdown(
+    positions: PositionView[],
+    quotes: Record<string, StockQuote>,
+  ): string {
+    if (!positions.length) return '_当前无持仓_';
+    const blocks: string[] = [];
+    for (const p of positions) {
+      const quote = this.quoteFor(quotes, p.symbol);
+      const price =
+        quote?.current_price != null && quote.current_price > 0
+          ? quote.current_price
+          : null;
+      const marketValue = price != null ? price * p.remainingQuantity : null;
+      const pnl = marketValue != null ? marketValue - p.totalCost : null;
+      const pnlPct = pnl != null && p.totalCost > 0 ? (pnl / p.totalCost) * 100 : null;
+      const lotsWithStop = p.lots.filter((l) => l.stopLoss != null);
+      const nearestStop = lotsWithStop.length
+        ? Math.max(...lotsWithStop.map((l) => Number(l.stopLoss)))
+        : null;
+      const distance =
+        nearestStop != null && price != null ? ((price - nearestStop) / price) * 100 : null;
+      const cap = this.stopCap(p.symbol);
+
+      blocks.push(
+        [
+          `### ${p.symbol} ${p.stockName}`,
+          `- 剩余数量: ${p.remainingQuantity}`,
+          `- 平均成本: ${this.fmt(p.averageCost, 3)}`,
+          `- 现价: ${price != null ? this.fmt(price, 3) : '数据缺失'}`,
+          `- 市值: ${marketValue != null ? this.fmt(marketValue, 0) : '数据缺失'}`,
+          `- 浮盈亏: ${
+            pnl != null
+              ? `${pnl >= 0 ? '+' : ''}${this.fmt(pnl, 0)} (${
+                  pnlPct != null ? pnlPct.toFixed(2) : '0.00'
+                }%)`
+              : '数据缺失'
+          }`,
+          `- 当前止损参考: ${nearestStop != null ? this.fmt(nearestStop, 3) : '无'}`,
+          `- 距止损: ${distance != null ? `${distance.toFixed(2)}%` : '-'}`,
+          `- 无止损批次: ${p.lots.filter((l) => l.stopLoss == null).length}/${p.lots.length}`,
+          `- 分层止损上限: ${(cap * 100).toFixed(0)}%`,
+          '',
+          '| 买入时间 | 买入价 | 剩余 | 止盈 | 止损 | 建议硬止损上限 | 备注 |',
+          '|---|---|---|---|---|---|---|',
+          ...p.lots.map(
+            (l) =>
+              `| ${this.formatDateTime(l.tradeTime)} | ${this.fmt(l.price, 3)} | ${l.remaining} | ${
+                l.takeProfit != null ? this.fmt(Number(l.takeProfit), 3) : '-'
+              } | ${l.stopLoss != null ? this.fmt(Number(l.stopLoss), 3) : '无'} | ${
+                l.stopLoss != null ? '-' : this.fmt(l.price * (1 - cap), 3)
+              } | ${(l.notes ?? '').replace(/\|/g, '/').replace(/\s+/g, ' ')} |`,
+          ),
+        ].join('\n'),
+      );
+    }
+    return blocks.join('\n\n');
+  }
+
+  private buildRiskMarkdown(
+    positions: PositionView[],
+    quotes: Record<string, StockQuote>,
+  ): string {
+    if (!positions.length) return '_当前无持仓_';
+    const totalCost = positions.reduce((sum, p) => sum + p.totalCost, 0);
+    let totalValue = 0;
+    const missing: string[] = [];
+    let noStopCost = 0;
+    for (const p of positions) {
+      const quote = this.quoteFor(quotes, p.symbol);
+      if (quote?.current_price != null && quote.current_price > 0) {
+        totalValue += quote.current_price * p.remainingQuantity;
+      } else {
+        totalValue += p.totalCost;
+        missing.push(`${p.symbol} ${p.stockName}`);
+      }
+      for (const l of p.lots) {
+        if (l.stopLoss == null) noStopCost += l.price * l.remaining;
+      }
+    }
+    const totalPnl = totalValue - totalCost;
+    const top =
+      totalCost > 0
+        ? [...positions]
+            .sort((a, b) => b.totalCost - a.totalCost)
+            .slice(0, 5)
+            .map(
+              (p) =>
+                `${p.symbol} ${p.stockName} ${((p.totalCost / totalCost) * 100).toFixed(1)}%`,
+            )
+            .join('；')
+        : '-';
+
+    return [
+      '| 指标 | 数值 |',
+      '|---|---|',
+      `| 持仓数量 | ${positions.length} |`,
+      `| 总成本 | ${this.fmt(totalCost, 0)} |`,
+      `| 总市值 | ${this.fmt(totalValue, 0)} |`,
+      `| 总浮盈亏 | ${totalPnl >= 0 ? '+' : ''}${this.fmt(totalPnl, 0)} |`,
+      `| 无止损成本 | ${this.fmt(noStopCost, 0)} |`,
+      `| 无止损占比 | ${totalCost > 0 ? ((noStopCost / totalCost) * 100).toFixed(1) : '0.0'}% |`,
+      `| 前五大集中度 | ${top} |`,
+      `| 行情缺失 | ${missing.length ? missing.join('；') : '无'} |`,
+      '',
+      '> 市值缺失时按成本计入；无止损占比目标为 0%。',
+    ].join('\n');
+  }
+
+  private buildPlanMarkdown(previousReview: DailyReview | null): string {
+    if (!previousReview) return '_昨日计划缺失：没有上一份复盘_';
+    const plan = previousReview.meta?.plan;
+    if (plan) {
+      return `来源：${previousReview.date} 报告 meta.plan\n\n\`\`\`json\n${JSON.stringify(
+        plan,
+        null,
+        2,
+      )}\n\`\`\``;
+    }
+    const section = this.extractPlanSection(previousReview.content);
+    return `来源：${previousReview.date} 报告模块七（文本提取）\n\n${
+      section || '_未能提取到模块七内容，请手工核对上一份报告_'
+    }`;
+  }
+
+  private extractPlanSection(html: string): string {
+    const text = this.stripHtml(html);
+    const match = text.match(/七、\s*制定明日交易计划/);
+    if (!match || match.index == null) return '';
+    let section = text.slice(match.index);
+    const next = section.slice(10).search(/\n\s*(八、|附录|免责声明)/);
+    if (next >= 0) section = section.slice(0, 10 + next);
+    return section.trim().slice(0, 8000);
+  }
+
+  private stripHtml(html: string): string {
+    return html
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<[^>]+>/g, '\n')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
   }
 }

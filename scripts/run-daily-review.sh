@@ -10,12 +10,14 @@
 #     --run-id <id> --date <YYYY-MM-DD> --user-id <id> \
 #     --base-url <api url> --token <jwt> \
 #     --prompt-file <md> --holdings-file <md> \
+#     --trades-file <md> --positions-file <md> \
+#     --plan-file <md> --risk-file <md> \
 #     [--output-file <html>]
 #
 # 环境变量（可覆盖默认 workbuddy CLI 调用方式）：
 #   WORKBUDDY_GENERATE_CMD   自定义生成命令；模板中可用 $PROMPT $HOLDINGS
-#                            $DATE $OUTPUT_FILE（脚本已 export 出来）
-#                           默认：claude -p（需要先 `claude login`）
+#                            $TRADES $POSITIONS $PLAN $RISK $DATE $OUTPUT_FILE
+#                            （脚本已 export 出来）；默认：claude -p
 #
 # 依赖：bash 4+, curl, python3, mktemp, base64
 # 退出码：0=成功, 1=参数缺失, 2=生成失败, 3=上传失败
@@ -36,7 +38,8 @@ done
 set -- "${PARSED[@]}"
 
 RUN_ID="" DATE="" USER_ID="" BASE_URL="" TOKEN=""
-PROMPT_FILE="" HOLDINGS_FILE="" OUTPUT_FILE=""
+PROMPT_FILE="" HOLDINGS_FILE="" TRADES_FILE="" POSITIONS_FILE="" PLAN_FILE="" RISK_FILE=""
+OUTPUT_FILE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -47,18 +50,24 @@ while [[ $# -gt 0 ]]; do
     --token)        TOKEN="$2";        shift 2 ;;
     --prompt-file)  PROMPT_FILE="$2";  shift 2 ;;
     --holdings-file) HOLDINGS_FILE="$2"; shift 2 ;;
+    --trades-file)  TRADES_FILE="$2";  shift 2 ;;
+    --positions-file) POSITIONS_FILE="$2"; shift 2 ;;
+    --plan-file)    PLAN_FILE="$2";    shift 2 ;;
+    --risk-file)    RISK_FILE="$2";    shift 2 ;;
     --output-file)  OUTPUT_FILE="$2";  shift 2 ;;
     -h|--help)
-      sed -n '2,28p' "$0"; exit 0 ;;
+      sed -n '2,24p' "$0"; exit 0 ;;
     *)
       echo "[runner] unknown arg: $1" >&2; exit 1 ;;
   esac
 done
 
 if [[ -z "$RUN_ID" || -z "$DATE" || -z "$BASE_URL" || -z "$TOKEN" \
-      || -z "$PROMPT_FILE" || -z "$HOLDINGS_FILE" ]]; then
+      || -z "$PROMPT_FILE" || -z "$HOLDINGS_FILE" \
+      || -z "$TRADES_FILE" || -z "$POSITIONS_FILE" \
+      || -z "$PLAN_FILE" || -z "$RISK_FILE" ]]; then
   echo "[runner] missing required args" >&2
-  sed -n '2,28p' "$0" >&2
+  sed -n '2,24p' "$0" >&2
   exit 1
 fi
 
@@ -85,17 +94,42 @@ trap 'rm -rf "$TMPDIR_RUN"' EXIT
 STDERR_LOG="${TMPDIR_RUN}/stderr.log"
 PROMPT_CONTENT_FILE="${TMPDIR_RUN}/prompt.txt"
 HOLDINGS_CONTENT_FILE="${TMPDIR_RUN}/holdings.txt"
+CONTEXT_FILE="${TMPDIR_RUN}/context.md"
 
-# 读 prompt / holdings 内容
-if [[ ! -f "$PROMPT_FILE" ]]; then
-  fail "prompt 文件不存在: $PROMPT_FILE"
-fi
-if [[ ! -f "$HOLDINGS_FILE" ]]; then
-  fail "holdings 文件不存在: $HOLDINGS_FILE"
-fi
+# 校验并读取所有输入文件
+for _f in "$PROMPT_FILE" "$HOLDINGS_FILE" "$TRADES_FILE" "$POSITIONS_FILE" "$PLAN_FILE" "$RISK_FILE"; do
+  if [[ ! -f "$_f" ]]; then
+    fail "输入文件不存在: $_f"
+  fi
+done
 
 cp "$PROMPT_FILE"  "$PROMPT_CONTENT_FILE"
 cp "$HOLDINGS_FILE" "$HOLDINGS_CONTENT_FILE"
+
+# 把实盘数据拼到模板前面：复盘必须先看交易日志、持仓和昨日计划
+{
+  echo "# 实盘数据（系统自动注入，复盘与对账以此为准）"
+  echo
+  echo "> 注意：下面“当前真实持仓”才是你的持仓；“自选股池”只用于发现建仓机会，不是持仓。"
+  echo
+  echo "## 昨日计划"
+  cat "$PLAN_FILE"
+  echo
+  echo "## 最近 14 天交易日志（实际成交）"
+  cat "$TRADES_FILE"
+  echo
+  echo "## 当前真实持仓（FIFO 未清仓批次）"
+  cat "$POSITIONS_FILE"
+  echo
+  echo "## 组合风险摘要"
+  cat "$RISK_FILE"
+  echo
+  echo "## 自选股池（仅用于发现机会，不是真实持仓）"
+  cat "$HOLDINGS_CONTENT_FILE"
+  echo
+  echo "===== 复盘模板 ====="
+  cat "$PROMPT_CONTENT_FILE"
+} > "$CONTEXT_FILE"
 
 # 标 running
 curl -fsS -X POST "${BASE_URL}/api/daily-review/runs/${RUN_ID}/start" \
@@ -107,12 +141,16 @@ if [[ -z "$OUTPUT_FILE" ]]; then
 fi
 
 # ---------- 调用 workbuddy CLI 生成 HTML ----------
-PROMPT=$(cat "$PROMPT_CONTENT_FILE")
+PROMPT=$(cat "$CONTEXT_FILE")
 HOLDINGS=$(cat "$HOLDINGS_CONTENT_FILE")
+TRADES=$(cat "$TRADES_FILE")
+POSITIONS=$(cat "$POSITIONS_FILE")
+PLAN=$(cat "$PLAN_FILE")
+RISK=$(cat "$RISK_FILE")
 DATE_FOR_RUN="$DATE"
 RUN_ID_FOR_RUN="$RUN_ID"
 OUTPUT_FILE_FOR_RUN="$OUTPUT_FILE"
-export PROMPT HOLDINGS DATE_FOR_RUN RUN_ID_FOR_RUN OUTPUT_FILE_FOR_RUN
+export PROMPT HOLDINGS TRADES POSITIONS PLAN RISK DATE_FOR_RUN RUN_ID_FOR_RUN OUTPUT_FILE_FOR_RUN
 
 # 默认生成命令：claude -p（单次回答模式）
 # 自定义：通过环境变量覆盖，如：
@@ -122,7 +160,7 @@ DEFAULT_CMD='claude -p "$PROMPT" --output "$OUTPUT_FILE_FOR_RUN"'
 GEN_CMD="${WORKBUDDY_GENERATE_CMD:-$DEFAULT_CMD}"
 
 log "执行生成命令: $GEN_CMD"
-log "  prompt 字节数: ${#PROMPT}, holdings 字节数: ${#HOLDINGS}, output: $OUTPUT_FILE"
+log "  context 字节数: ${#PROMPT}, 自选池: ${#HOLDINGS}, 交易日志: ${#TRADES}, 持仓: ${#POSITIONS}, output: $OUTPUT_FILE"
 
 # shellcheck disable=SC2086
 if ! eval "$GEN_CMD" >"$OUTPUT_FILE" 2>"$STDERR_LOG"; then
@@ -143,10 +181,24 @@ TITLE="每日复盘-$(echo "$DATE" | tr -d '-')"
 
 BODY_FILE="${TMPDIR_RUN}/body.json"
 python3 - "$OUTPUT_FILE" "$RUN_ID" "$DATE" "$TITLE" > "$BODY_FILE" <<'PY'
-import json, sys, datetime
+import json, re, sys, datetime
 output_file, run_id, date, title = sys.argv[1:5]
 with open(output_file, "r", encoding="utf-8") as f:
     html = f.read()
+
+# 提取次日计划 JSON：报告末尾 <script type="application/json" id="daily-plan">
+plan = None
+m = re.search(r'<script[^>]*id=["\']daily-plan["\'][^>]*>(.*?)</script>', html, re.S | re.I)
+if m:
+    raw = m.group(1).strip()
+    raw = re.sub(r'^```(?:json)?\s*|\s*```$', '', raw, flags=re.I).strip()
+    try:
+        plan = json.loads(raw)
+    except Exception as exc:
+        print(f"warn: daily-plan JSON 解析失败: {exc}", file=sys.stderr)
+else:
+    print("warn: 报告未找到 id=daily-plan 的 JSON，次日将无法自动对账", file=sys.stderr)
+
 body = {
     "content": html,
     "title": title,
@@ -155,6 +207,7 @@ body = {
         "runnerCommand": "scripts/run-daily-review.sh",
         "generatedAt": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "fileSize": len(html),
+        "plan": plan,
     },
     "runId": int(run_id),
 }

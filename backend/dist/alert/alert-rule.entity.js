@@ -51,6 +51,10 @@ __decorate([
     __metadata("design:type", Number)
 ], AlertRule.prototype, "cooldownMinutes", void 0);
 __decorate([
+    (0, typeorm_1.Column)({ length: 20, default: 'manual' }),
+    __metadata("design:type", String)
+], AlertRule.prototype, "source", void 0);
+__decorate([
     (0, typeorm_1.CreateDateColumn)(),
     __metadata("design:type", Date)
 ], AlertRule.prototype, "createdAt", void 0);

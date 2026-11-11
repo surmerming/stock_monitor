@@ -53,6 +53,35 @@ interface TradeStats {
   totalPnl: number;
   maxWin: number;
   maxLoss: number;
+  buys?: number;
+  noStopBuys?: number;
+  chaseBuys?: number;
+  tTrades?: number;
+  stopLossTriggered?: number;
+  stopLossLate?: number;
+  weekly?: WeeklyStat[];
+}
+
+interface WeeklyStat {
+  weekStart: string;
+  trades: number;
+  realizedPnl: number;
+  closed: number;
+  wins: number;
+}
+
+interface PositionLotView {
+  tradeTime: string;
+  price: number;
+  quantity: number;
+  remaining: number;
+  takeProfit: number | null;
+  stopLoss: number | null;
+  notes: string;
+}
+
+interface PositionView extends HoldingSummary {
+  lots: PositionLotView[];
 }
 
 interface HoldingSummary {
@@ -73,8 +102,9 @@ export default function TradeJournal() {
   const { quotes } = useQuoteSSE();
   const [trades, setTrades] = useState<Trade[]>([]);
   const [stats, setStats] = useState<TradeStats | null>(null);
-  const [holdings, setHoldings] = useState<HoldingSummary[]>([]);
+  const [holdings, setHoldings] = useState<PositionView[]>([]);
   const [showHoldingsModal, setShowHoldingsModal] = useState(false);
+  const [showStatsModal, setShowStatsModal] = useState(false);
   const [selectedHolding, setSelectedHolding] = useState<HoldingSummary | null>(null);
   const [lots, setLots] = useState<BuyLot[]>([]);
   const [symbolTrades, setSymbolTrades] = useState<Trade[]>([]);
@@ -112,7 +142,7 @@ export default function TradeJournal() {
       const [tradesRes, statsRes, holdingsRes] = await Promise.all([
         apiFetch(`/api/trades${queryString ? '?' + queryString : ''}`),
         apiFetch(`/api/trades/stats${queryString ? '?' + queryString : ''}`),
-        apiFetch(`/api/trades/holdings${filter.keyword ? '?keyword=' + encodeURIComponent(filter.keyword) : ''}`),
+        apiFetch('/api/trades/positions'),
       ]);
       if (tradesRes.ok) {
         const data = await tradesRes.json();
@@ -122,7 +152,8 @@ export default function TradeJournal() {
         setStats(await statsRes.json());
       }
       if (holdingsRes.ok) {
-        setHoldings(await holdingsRes.json());
+        const data = await holdingsRes.json();
+        setHoldings(Array.isArray(data) ? data : []);
       }
     } catch {
       // API may not exist yet
@@ -265,6 +296,25 @@ export default function TradeJournal() {
     });
   };
 
+  const kwTrimmed = filter.keyword.trim();
+  const kwUpper = kwTrimmed.toUpperCase();
+  const visiblePositions = kwUpper
+    ? holdings.filter(
+        (p) =>
+          p.symbol.toUpperCase().includes(kwUpper) || (p.stockName || '').includes(kwTrimmed),
+      )
+    : holdings;
+
+  const nearestStopOf = (p: PositionView): number | null => {
+    const stops = p.lots
+      .filter((l) => l.stopLoss != null && l.remaining > 0)
+      .map((l) => Number(l.stopLoss));
+    return stops.length ? Math.max(...stops) : null;
+  };
+
+  const noStopLotsOf = (p: PositionView): number =>
+    p.lots.filter((l) => l.stopLoss == null && l.remaining > 0).length;
+
   const openHoldingDetail = async (h: HoldingSummary) => {
     setSelectedHolding(h);
     setLots([]);
@@ -296,6 +346,9 @@ export default function TradeJournal() {
             {holdings.length > 0 && (
               <span className="rv-btn__badge">{holdings.length}</span>
             )}
+          </button>
+          <button className="rv-btn rv-btn--ghost" onClick={() => setShowStatsModal(true)}>
+            纪律统计
           </button>
           <button
             className="rv-btn rv-btn--primary"
@@ -479,7 +532,7 @@ export default function TradeJournal() {
               </button>
             </div>
             <div className="rv-journal__holdings-body">
-              {holdings.length === 0 ? (
+              {visiblePositions.length === 0 ? (
                 <div className="rv-empty">
                   {filter.keyword
                     ? `没有找到包含 "${filter.keyword}" 的持仓`
@@ -490,13 +543,15 @@ export default function TradeJournal() {
                   <div className="rv-journal__holdings-summary">
                     <div className="rv-journal__holdings-sum-item">
                       <span className="rv-journal__holdings-sum-label">持仓个数</span>
-                      <span className="rv-journal__holdings-sum-value">{holdings.length}</span>
+                      <span className="rv-journal__holdings-sum-value">
+                        {visiblePositions.length}
+                      </span>
                     </div>
                     <div className="rv-journal__holdings-sum-item">
                       <span className="rv-journal__holdings-sum-label">总市值</span>
                       <span className="rv-journal__holdings-sum-value">
                         {formatTurnover(
-                          holdings.reduce((s, h) => {
+                          visiblePositions.reduce((s, h) => {
                             const q = quotes[h.symbol.toUpperCase()];
                             const mv = q?.current_price != null
                               ? q.current_price * h.remainingQuantity
@@ -510,7 +565,7 @@ export default function TradeJournal() {
                       <span className="rv-journal__holdings-sum-label">总盈亏</span>
                       <span
                         className={`rv-journal__holdings-sum-value ${
-                          holdings.reduce((s, h) => {
+                          visiblePositions.reduce((s, h) => {
                             const q = quotes[h.symbol.toUpperCase()];
                             const mv = q?.current_price != null
                               ? q.current_price * h.remainingQuantity
@@ -522,7 +577,7 @@ export default function TradeJournal() {
                         }`}
                       >
                         {formatTurnover(
-                          holdings.reduce((s, h) => {
+                          visiblePositions.reduce((s, h) => {
                             const q = quotes[h.symbol.toUpperCase()];
                             const mv = q?.current_price != null
                               ? q.current_price * h.remainingQuantity
@@ -543,10 +598,12 @@ export default function TradeJournal() {
                           <th className="rv-table__th">现价</th>
                           <th className="rv-table__th">市值</th>
                           <th className="rv-table__th">盈亏</th>
+                          <th className="rv-table__th">止损价</th>
+                          <th className="rv-table__th">距止损</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {holdings.map((h) => {
+                        {visiblePositions.map((h) => {
                           const q = quotes[h.symbol.toUpperCase()];
                           const currentPrice = q?.current_price;
                           const marketValue =
@@ -554,6 +611,12 @@ export default function TradeJournal() {
                               ? currentPrice * h.remainingQuantity
                               : null;
                           const pnl = marketValue != null ? marketValue - h.totalCost : null;
+                          const stop = nearestStopOf(h);
+                          const stopDist =
+                            stop != null && currentPrice != null && currentPrice > 0
+                              ? ((currentPrice - stop) / currentPrice) * 100
+                              : null;
+                          const noStopLots = noStopLotsOf(h);
                           return (
                             <tr
                               key={h.symbol}
@@ -566,6 +629,11 @@ export default function TradeJournal() {
                                     {h.stockName || h.symbol}
                                   </span>
                                   <span className="rv-table__stock-code">{h.symbol}</span>
+                                  {noStopLots > 0 && (
+                                    <span className="rv-journal__partial-tag">
+                                      {noStopLots} 批未设止损
+                                    </span>
+                                  )}
                                 </div>
                               </td>
                               <td className="rv-table__td rv-table__td--num">
@@ -593,6 +661,25 @@ export default function TradeJournal() {
                                   ? `${pnl >= 0 ? '+' : ''}${formatTurnover(pnl)}`
                                   : '-'}
                               </td>
+                              <td className="rv-table__td rv-table__td--num">
+                                {stop != null ? (
+                                  formatPrice(stop)
+                                ) : (
+                                  <span
+                                    className="rv-journal__partial-tag"
+                                    style={{ color: 'var(--down, #e05252)' }}
+                                  >
+                                    无止损
+                                  </span>
+                                )}
+                              </td>
+                              <td
+                                className={`rv-table__td rv-table__td--num ${
+                                  stopDist != null && stopDist < 3 ? 'rv-table__val--down' : ''
+                                }`}
+                              >
+                                {stopDist != null ? `${stopDist.toFixed(1)}%` : '—'}
+                              </td>
                             </tr>
                           );
                         })}
@@ -600,6 +687,115 @@ export default function TradeJournal() {
                     </table>
                   </div>
                 </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 纪律与周度统计 Modal */}
+      {showStatsModal && stats && (
+        <div className="rv-modal" onClick={() => setShowStatsModal(false)}>
+          <div
+            className="rv-modal__content rv-modal__content--lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="rv-modal__header">
+              <h4 className="rv-modal__title">纪律与周度统计</h4>
+              <button className="rv-modal__close" onClick={() => setShowStatsModal(false)}>
+                ×
+              </button>
+            </div>
+            <div className="rv-journal__holdings-body">
+              <div className="rv-journal__stats">
+                {(stats.buys ?? 0) > 0 ? (
+                  <>
+                    <div className="rv-journal__stat">
+                      <span className="rv-journal__stat-label">追涨买入</span>
+                      <span
+                        className={`rv-journal__stat-val ${(stats.chaseBuys ?? 0) > 0 ? 'down' : ''}`}
+                      >
+                        {stats.chaseBuys ?? 0}/{stats.buys ?? 0}
+                      </span>
+                    </div>
+                    <div className="rv-journal__stat">
+                      <span className="rv-journal__stat-label">无止损买入</span>
+                      <span
+                        className={`rv-journal__stat-val ${(stats.noStopBuys ?? 0) > 0 ? 'down' : ''}`}
+                      >
+                        {stats.noStopBuys ?? 0}/{stats.buys ?? 0}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rv-journal__detail-section-title">当前筛选范围内无买入记录</div>
+                )}
+                {((stats.stopLossTriggered ?? 0) + (stats.stopLossLate ?? 0)) > 0 && (
+                  <div className="rv-journal__stat">
+                    <span className="rv-journal__stat-label">止损执行</span>
+                    <span
+                      className={`rv-journal__stat-val ${
+                        (stats.stopLossLate ?? 0) > 0 ? 'down' : 'up'
+                      }`}
+                    >
+                      {stats.stopLossTriggered ?? 0}/
+                      {(stats.stopLossTriggered ?? 0) + (stats.stopLossLate ?? 0)}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <p
+                className="rv-journal__detail-section-title"
+                style={{ opacity: 0.65, fontSize: 12 }}
+              >
+                口径：追涨=备注含追高/突破/涨停/打板等；无止损=买入未设止损价；止损执行=卖出价≤买入止损价的亏损平仓（分母为有止损的亏损平仓批次，"拖延"为高于止损价的亏损卖出）。
+              </p>
+              {stats.weekly && stats.weekly.length > 0 && (
+                <div className="rv-journal__weekly">
+                  <div className="rv-journal__detail-section-title">
+                    周度统计（盈亏按平仓周计，近 8 周）
+                  </div>
+                  <div className="rv-journal__table-wrapper">
+                    <table className="rv-table__el">
+                      <thead>
+                        <tr>
+                          <th className="rv-table__th">周起始</th>
+                          <th className="rv-table__th">交易笔数</th>
+                          <th className="rv-table__th">平仓批次</th>
+                          <th className="rv-table__th">胜率</th>
+                          <th className="rv-table__th">已实现盈亏</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {stats.weekly
+                          .slice(-8)
+                          .reverse()
+                          .map((w) => (
+                            <tr key={w.weekStart} className="rv-table__row">
+                              <td className="rv-table__td">{w.weekStart}</td>
+                              <td className="rv-table__td rv-table__td--num">{w.trades}</td>
+                              <td className="rv-table__td rv-table__td--num">{w.closed}</td>
+                              <td className="rv-table__td rv-table__td--num">
+                                {w.closed > 0
+                                  ? `${((w.wins / w.closed) * 100).toFixed(0)}%`
+                                  : '—'}
+                              </td>
+                              <td
+                                className={`rv-table__td rv-table__td--num ${
+                                  w.realizedPnl >= 0
+                                    ? 'rv-table__val--up'
+                                    : 'rv-table__val--down'
+                                }`}
+                              >
+                                {w.realizedPnl >= 0 ? '+' : ''}
+                                {formatTurnover(w.realizedPnl)}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               )}
             </div>
           </div>
