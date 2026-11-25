@@ -1,3 +1,4 @@
+import InvestmentCaseCard from '../../components/InvestmentCase';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuoteSSE } from '../../hooks/useQuoteSSE';
@@ -370,6 +371,8 @@ export default function StockDetailPage() {
         </div>
       </div>
 
+      {upperSymbol && <InvestmentCaseCard key={upperSymbol} symbol={upperSymbol} name={name} />}
+
       <div className="stock-detail__chart-section">
         <div className="stock-detail__range-tabs">
           {CHART_RANGES.map((r) => (
@@ -719,27 +722,9 @@ function ShortInterestPanel({ detail, loading }: ShortInterestPanelProps) {
 
   const shortPctFloat = si?.shortPercentOfFloat;
   const shortPctPrev =
-    si?.sharesShort != null && si?.sharesShortPriorMonth != null
+    si?.sharesShort != null && si?.sharesShortPriorMonth != null && si.sharesShortPriorMonth > 0
       ? ((si.sharesShort - si.sharesShortPriorMonth) / si.sharesShortPriorMonth) * 100
       : null;
-
-  let sentimentLevel = '—';
-  let sentimentColor = '#8892a4';
-  if (shortPctFloat != null) {
-    if (shortPctFloat > 0.2) {
-      sentimentLevel = '极度看空';
-      sentimentColor = '#00a86b';
-    } else if (shortPctFloat > 0.1) {
-      sentimentLevel = '偏空';
-      sentimentColor = '#52c77a';
-    } else if (shortPctFloat > 0.05) {
-      sentimentLevel = '中性';
-      sentimentColor = '#faad14';
-    } else {
-      sentimentLevel = '偏多';
-      sentimentColor = '#e8364e';
-    }
-  }
 
   const items: ShortPanelItem[] = [];
 
@@ -785,29 +770,19 @@ function ShortInterestPanel({ detail, loading }: ShortInterestPanelProps) {
     });
   }
 
-  const shortPct = shortPctFloat != null ? Math.min(shortPctFloat * 100, 100) : 0;
-  const longPct = 100 - shortPct;
-
   return (
     <div className="short-panel">
-      <h3 className="short-panel__title">做空 / 做多情绪</h3>
+      <h3 className="short-panel__title">做空持仓与机构持股</h3>
 
       {hasShortData && si && (
         <div className="short-panel__sentiment">
           <div className="short-panel__sentiment-header">
-            <span className="short-panel__sentiment-label">多空情绪</span>
-            <span className="short-panel__sentiment-value" style={{ color: sentimentColor }}>
-              {sentimentLevel}
-            </span>
+            <span className="short-panel__sentiment-label">做空占流通股比例</span>
+            <span className="short-panel__sentiment-value">{pctFmt(shortPctFloat)}</span>
           </div>
-          <div className="short-panel__dual-bar">
-            <div className="short-panel__dual-bar-long" style={{ width: `${longPct}%` }} />
-            <div className="short-panel__dual-bar-short" style={{ width: `${shortPct}%` }} />
-          </div>
-          <div className="short-panel__bar-labels">
-            <span className="short-panel__bar-label-long">做多 {longPct.toFixed(2)}%</span>
-            <span className="short-panel__bar-label-short">做空 {shortPct.toFixed(2)}%</span>
-          </div>
+          <p style={{ fontSize: 12, color: '#8892a4', lineHeight: 1.8 }}>
+            反映报告日未平仓空头占流通股的比例，不代表看空人数；其余部分不能解释为做多比例。空头也可能用于对冲。
+          </p>
           {si.dateShortInterest && (
             <div className="short-panel__date">
               数据日期: {new Date(si.dateShortInterest).toLocaleDateString('zh-CN')}

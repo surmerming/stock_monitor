@@ -1,3 +1,7 @@
+import { PortfolioRecord, PortfolioTradeReview } from './portfolio/portfolio.entity';
+import { PortfolioModule } from './portfolio/portfolio.module';
+import { InvestmentCase } from './investment-case/investment-case.entity';
+import { InvestmentCaseModule } from './investment-case/investment-case.module';
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -46,6 +50,9 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
       password: '123456',
       database: 'stock_monitor',
       entities: [
+        PortfolioRecord,
+        PortfolioTradeReview,
+        InvestmentCase,
         WatchlistItem,
         AlertRule,
         AlertHistory,
@@ -62,6 +69,8 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
       ],
       synchronize: true,
     }),
+    PortfolioModule,
+    InvestmentCaseModule,
     ScheduleModule.forRoot(),
     AuthModule,
     StockModule,

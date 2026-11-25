@@ -7,6 +7,10 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AppModule = void 0;
+const portfolio_entity_1 = require("./portfolio/portfolio.entity");
+const portfolio_module_1 = require("./portfolio/portfolio.module");
+const investment_case_entity_1 = require("./investment-case/investment-case.entity");
+const investment_case_module_1 = require("./investment-case/investment-case.module");
 const common_1 = require("@nestjs/common");
 const core_1 = require("@nestjs/core");
 const schedule_1 = require("@nestjs/schedule");
@@ -58,6 +62,9 @@ exports.AppModule = AppModule = __decorate([
                 password: '123456',
                 database: 'stock_monitor',
                 entities: [
+                    portfolio_entity_1.PortfolioRecord,
+                    portfolio_entity_1.PortfolioTradeReview,
+                    investment_case_entity_1.InvestmentCase,
                     watchlist_entity_1.WatchlistItem,
                     alert_rule_entity_1.AlertRule,
                     alert_history_entity_1.AlertHistory,
@@ -74,6 +81,8 @@ exports.AppModule = AppModule = __decorate([
                 ],
                 synchronize: true,
             }),
+            portfolio_module_1.PortfolioModule,
+            investment_case_module_1.InvestmentCaseModule,
             schedule_1.ScheduleModule.forRoot(),
             auth_module_1.AuthModule,
             stock_module_1.StockModule,

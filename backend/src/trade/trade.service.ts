@@ -1,14 +1,26 @@
+import { InvestmentCase } from '../investment-case/investment-case.entity';
+import { facts } from '../portfolio/portfolio.math';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Trade } from './trade.entity';
+import { calcFee, detectMarket } from './fee-calculator';
+import { fetchHkdToCny, getHkdToCnySync } from './exchange-rate';
 
 export interface HoldingSummary {
   symbol: string;
   stockName: string;
   remainingQuantity: number;
+  /** 原币种平均成本（港股通为 HKD） */
   averageCost: number;
+  /** 原币种持仓成本（港股通为 HKD） */
   totalCost: number;
+  /** 港股通：港币兑人民币汇率（非港股通为 null） */
+  hkdToCnyRate?: number | null;
+  /** 人民币口径平均成本（港股通已按汇率折算） */
+  averageCostCny: number;
+  /** 人民币口径持仓成本（港股通已按汇率折算） */
+  totalCostCny: number;
 }
 
 export interface BuyLot {
@@ -51,15 +63,31 @@ export interface TradeStats {
   totalPnl: number;
   maxWin: number;
   maxLoss: number;
-  /** 纪律指标（P2）：基于备注关键词与 FIFO 配对 */
+  /** 描述性统计：备注关键词与 FIFO 配对，不据此评价交易纪律 */
   buys?: number;
   noStopBuys?: number;
-  chaseBuys?: number;
+  momentumMentionBuys?: number;
   tTrades?: number;
-  stopLossTriggered?: number;
-  stopLossExecuted?: number;
-  stopLossLate?: number;
+  lossClosedAtOrBelowStop?: number;
+  lossClosedAboveStop?: number;
   weekly?: WeeklyStat[];
+  perSymbol?: PerSymbolStat[];
+}
+
+export interface PerSymbolStat {
+  symbol: string;
+  stockName: string;
+  trades: number;
+  buys: number;
+  sells: number;
+  closed: number;
+  wins: number;
+  realizedPnl: number;
+  buyAmount: number;
+  sellAmount: number;
+  buyFee: number;
+  sellFee: number;
+  totalFee: number;
 }
 
 export interface WeeklyStat {
@@ -72,6 +100,7 @@ export interface WeeklyStat {
 
 export interface TradeFilter {
   keyword?: string;
+  symbol?: string;
   startDate?: string;
   endDate?: string;
 }
@@ -81,6 +110,7 @@ export class TradeService {
   constructor(
     @InjectRepository(Trade)
     private readonly repo: Repository<Trade>,
+    @InjectRepository(InvestmentCase) private readonly cases?: Repository<InvestmentCase>,
   ) {}
 
   async findAll(userId: number, filter?: TradeFilter): Promise<Trade[]> {
@@ -93,6 +123,10 @@ export class TradeService {
         keyword,
         keywordLower,
       });
+    }
+
+    if (filter?.symbol) {
+      query = query.andWhere('trade.symbol = :symbol', { symbol: filter.symbol.toUpperCase() });
     }
 
     if (filter?.startDate && filter?.endDate) {
@@ -120,13 +154,93 @@ export class TradeService {
       ...data,
       userId,
     });
+    // 汇率：港股通按当日汇率折算（HKD × rate → CNY）
+    const market = detectMarket(trade.symbol);
+    let hkdRate = Number(data.hkdToCnyRate) || null;
+    if (market === 'HK_CONNECT') {
+      if (!hkdRate) {
+        try {
+          hkdRate = await fetchHkdToCny();
+        } catch {
+          hkdRate = getHkdToCnySync();
+        }
+      }
+      trade.hkdToCnyRate = hkdRate;
+    }
+    // 自动计算手续费（A股本身人民币；港股通先算港币 fee 再 × rate 存人民币）
+    try {
+      const feeHkdOrCny = calcFee(
+        trade.symbol,
+        trade.direction as 'BUY' | 'SELL',
+        Number(trade.price),
+        Number(trade.quantity),
+      );
+      if (market === 'HK_CONNECT' && hkdRate) {
+        trade.fee = Math.round(feeHkdOrCny * hkdRate * 100) / 100;
+      } else {
+        trade.fee = feeHkdOrCny;
+      }
+    } catch {
+      trade.fee = null;
+    }
+    const investmentCase = await this.cases?.findOneBy({ userId, symbol: trade.symbol });
+    trade.decisionSnapshot = investmentCase
+      ? {
+          caseVersion: investmentCase.version,
+          capturedAt: new Date().toISOString(),
+          caseSavedAt: new Date(investmentCase.updatedAt).toISOString(),
+          existedAtTrade:
+            new Date(investmentCase.updatedAt).getTime() <= new Date(trade.tradeTime).getTime(),
+          data: investmentCase.data,
+          tradeFacts: facts({ ...trade, tradeTime: new Date(trade.tradeTime).toISOString() }),
+        }
+      : null;
     return this.repo.save(trade);
   }
 
   async update(userId: number, id: number, data: Partial<Trade>): Promise<Trade | null> {
     const trade = await this.repo.findOneBy({ id, userId });
     if (!trade) return null;
-    Object.assign(trade, data);
+    // Immutable decision snapshots and ownership cannot be overwritten by a trade edit.
+    const fields = [
+      'symbol',
+      'stockName',
+      'direction',
+      'price',
+      'quantity',
+      'tradeTime',
+      'notes',
+      'takeProfit',
+      'stopLoss',
+    ] as const;
+    for (const field of fields) if (data[field] !== undefined) (trade as any)[field] = data[field];
+    // 港股通汇率：如果之前没存过（历史老数据），自动补今天的
+    const market = detectMarket(trade.symbol);
+    let hkdRate = trade.hkdToCnyRate ? Number(trade.hkdToCnyRate) : null;
+    if (market === 'HK_CONNECT' && !hkdRate) {
+      try {
+        hkdRate = await fetchHkdToCny();
+      } catch {
+        hkdRate = getHkdToCnySync();
+      }
+      trade.hkdToCnyRate = hkdRate;
+    }
+    // 自动重算手续费
+    try {
+      const feeHkdOrCny = calcFee(
+        trade.symbol,
+        trade.direction as 'BUY' | 'SELL',
+        Number(trade.price),
+        Number(trade.quantity),
+      );
+      if (market === 'HK_CONNECT' && hkdRate) {
+        trade.fee = Math.round(feeHkdOrCny * hkdRate * 100) / 100;
+      } else {
+        trade.fee = feeHkdOrCny;
+      }
+    } catch {
+      trade.fee = null;
+    }
     return this.repo.save(trade);
   }
 
@@ -145,6 +259,10 @@ export class TradeService {
         keyword,
         keywordLower,
       });
+    }
+
+    if (filter?.symbol) {
+      query = query.andWhere('trade.symbol = :symbol', { symbol: filter.symbol.toUpperCase() });
     }
 
     if (filter?.startDate && filter?.endDate) {
@@ -177,6 +295,47 @@ export class TradeService {
       grouped.set(t.symbol, list);
     }
 
+    // per-symbol 累计器
+    const perSymbolMap = new Map<
+      string,
+      {
+        symbol: string;
+        stockName: string;
+        trades: number;
+        buys: number;
+        sells: number;
+        closed: number;
+        wins: number;
+        realizedPnl: number;
+        buyAmount: number;
+        sellAmount: number;
+        buyFee: number;
+        sellFee: number;
+        totalFee: number;
+      }
+    >();
+    const ensurePerSymbol = (symbol: string, stockName: string) => {
+      const entry = perSymbolMap.get(symbol);
+      if (entry) return entry;
+      const created = {
+        symbol,
+        stockName,
+        trades: 0,
+        buys: 0,
+        sells: 0,
+        closed: 0,
+        wins: 0,
+        realizedPnl: 0,
+        buyAmount: 0,
+        sellAmount: 0,
+        buyFee: 0,
+        sellFee: 0,
+        totalFee: 0,
+      };
+      perSymbolMap.set(symbol, created);
+      return created;
+    };
+
     let wins = 0;
     let closedTrades = 0;
     let totalPnl = 0;
@@ -184,15 +343,15 @@ export class TradeService {
     let maxLoss = 0;
     const pnlPercents: number[] = [];
 
-    // 纪律指标（P2）
-    const CHASE_RE = /追高|追涨|打板|涨停|突破/;
+    // 关键词只描述备注内容，不认定为追涨或违规。
+    const MOMENTUM_MENTION_RE = /追高|追涨|打板|涨停|突破/;
     const T_RE = /做T|短T|T段|高抛低吸|回转|倒T|正T/;
     let buys = 0;
     let noStopBuys = 0;
-    let chaseBuys = 0;
+    let momentumMentionBuys = 0;
     let tTrades = 0;
-    let stopLossTriggered = 0; // 卖出价 <= 买入止损价（止损执行）
-    let stopLossLate = 0; // 亏损卖出但高于止损价（拖延止损）
+    let lossClosedAtOrBelowStop = 0; // 亏损平仓价 <= 买入止损价
+    let lossClosedAboveStop = 0; // 亏损平仓价 > 买入止损价，不能推断曾触及止损
     const weeklyMap = new Map<string, WeeklyStat>();
 
     const weekStartOf = (d: Date): string => {
@@ -204,38 +363,80 @@ export class TradeService {
 
     for (const t of trades) {
       const notes = t.notes || '';
+      const ps = ensurePerSymbol(t.symbol, t.stockName || t.symbol);
+      // 港股通：price 是 HKD，金额需要 × 汇率转成 CNY 再累计
+      const rate = t.hkdToCnyRate ? Number(t.hkdToCnyRate) : 1;
+      const market = detectMarket(t.symbol);
+      const effectiveRate = market === 'HK_CONNECT' ? rate : 1;
+      const cnyPrice = Number(t.price) * effectiveRate;
+      const amountCny = cnyPrice * Number(t.quantity);
+      const feeCny = Number(t.fee) || 0;
+      ps.trades++;
       if (t.direction === 'BUY') {
         buys++;
+        ps.buys++;
+        ps.buyAmount += amountCny;
+        ps.buyFee += feeCny;
+        ps.totalFee += feeCny;
         if (t.stopLoss == null) noStopBuys++;
-        if (CHASE_RE.test(notes)) chaseBuys++;
+        if (MOMENTUM_MENTION_RE.test(notes)) momentumMentionBuys++;
         if (T_RE.test(notes)) tTrades++;
+      } else if (t.direction === 'SELL') {
+        ps.sells++;
+        ps.sellAmount += amountCny;
+        ps.sellFee += feeCny;
+        ps.totalFee += feeCny;
       }
-      const wk = weekStartOf(
-        t.tradeTime instanceof Date ? t.tradeTime : new Date(t.tradeTime),
-      );
-      const stat = weeklyMap.get(wk) || { weekStart: wk, trades: 0, realizedPnl: 0, closed: 0, wins: 0 };
+      const wk = weekStartOf(t.tradeTime instanceof Date ? t.tradeTime : new Date(t.tradeTime));
+      const stat = weeklyMap.get(wk) || {
+        weekStart: wk,
+        trades: 0,
+        realizedPnl: 0,
+        closed: 0,
+        wins: 0,
+      };
       stat.trades++;
       weeklyMap.set(wk, stat);
     }
 
-    for (const [, symbolTrades] of grouped) {
+    for (const [symbol, symbolTrades] of grouped) {
       // 按实际持仓数量做 FIFO 匹配，支持一笔卖出跨多笔买入
-      const buyQueue: { price: number; remaining: number; stopLoss: number | null }[] = [];
+      const buyQueue: {
+        priceCny: number;
+        remaining: number;
+        stopLoss: number | null;
+        buyFeePerShare: number;
+      }[] = [];
       for (const t of symbolTrades) {
+        const rate = t.hkdToCnyRate ? Number(t.hkdToCnyRate) : 1;
+        const market = detectMarket(t.symbol);
+        const effectiveRate = market === 'HK_CONNECT' ? rate : 1;
+        const qty = Number(t.quantity);
+        const priceCny = Number(t.price) * effectiveRate;
+        const feeCny = Number(t.fee) || 0;
         if (t.direction === 'BUY') {
           buyQueue.push({
-            price: Number(t.price),
-            remaining: Number(t.quantity),
+            priceCny,
+            remaining: qty,
             stopLoss: t.stopLoss != null ? Number(t.stopLoss) : null,
+            buyFeePerShare: qty > 0 ? feeCny / qty : 0,
           });
         } else if (t.direction === 'SELL') {
-          let sellQty = Number(t.quantity);
-          const sellPrice = Number(t.price);
+          let sellQty = qty;
+          const sellPriceCny = priceCny;
+          const ps = perSymbolMap.get(symbol);
+          // 卖出手续费 CNY（存库时已经是 CNY，这里按 sell 数量比例分摊）
+          const sellFeeTotalCny = feeCny;
           while (sellQty > 0 && buyQueue.length > 0) {
             const buy = buyQueue[0];
             const matched = Math.min(sellQty, buy.remaining);
-            const pnl = (sellPrice - buy.price) * matched;
-            const pnlPct = buy.price > 0 ? ((sellPrice - buy.price) / buy.price) * 100 : 0;
+            // 买卖都用 CNY price，fee 也是 CNY
+            const grossCny = (sellPriceCny - buy.priceCny) * matched;
+            const buyFeePortion = buy.buyFeePerShare * matched;
+            const sellFeePortion = sellFeeTotalCny * (matched / sellQty);
+            const pnl = grossCny - buyFeePortion - sellFeePortion;
+            const pnlPct =
+              buy.priceCny > 0 ? ((sellPriceCny - buy.priceCny) / buy.priceCny) * 100 : 0;
 
             totalPnl += pnl;
             pnlPercents.push(pnlPct);
@@ -245,12 +446,20 @@ export class TradeService {
             if (pnl > maxWin) maxWin = pnl;
             if (pnl < maxLoss) maxLoss = pnl;
 
-            // 止损执行口径：仅统计有止损价的批次，且为亏损平仓
+            if (ps) {
+              ps.closed++;
+              ps.realizedPnl += pnl;
+              if (pnl > 0) ps.wins++;
+            }
+
+            // 仅比较有止损价的亏损平仓批次；缺少触价历史时不判断执行及时性
+            // stopLoss 在 trade 里存的也是 HKD，转成 CNY 后比较
             if (buy.stopLoss != null && pnl < 0) {
-              if (sellPrice <= buy.stopLoss) {
-                stopLossTriggered++;
+              const stopLossCny = buy.stopLoss * effectiveRate;
+              if (sellPriceCny <= stopLossCny) {
+                lossClosedAtOrBelowStop++;
               } else {
-                stopLossLate++;
+                lossClosedAboveStop++;
               }
             }
 
@@ -281,6 +490,10 @@ export class TradeService {
 
     const weekly = [...weeklyMap.values()].sort((a, b) => a.weekStart.localeCompare(b.weekStart));
 
+    const perSymbol: PerSymbolStat[] = [...perSymbolMap.values()]
+      .map((ps) => ({ ...ps }))
+      .sort((a, b) => b.realizedPnl - a.realizedPnl);
+
     return {
       totalTrades: trades.length,
       winRate,
@@ -290,11 +503,12 @@ export class TradeService {
       maxLoss,
       buys,
       noStopBuys,
-      chaseBuys,
+      momentumMentionBuys,
       tTrades,
-      stopLossTriggered,
-      stopLossLate,
+      lossClosedAtOrBelowStop,
+      lossClosedAboveStop,
       weekly,
+      perSymbol,
     };
   }
 
@@ -324,23 +538,32 @@ export class TradeService {
     const result: HoldingSummary[] = [];
 
     for (const [symbol, { trades: symbolTrades, stockName }] of groupedTrades) {
-      const buys: { price: number; remaining: number }[] = [];
+      // 港股通 price 是 HKD，成本/平均成本换算成人民币；非港股通 rate 恒为 1。
+      const isHk = detectMarket(symbol) === 'HK_CONNECT';
+      const buys: { priceCny: number; priceHkd: number; remaining: number }[] = [];
       let totalRemaining = 0;
-      let totalCost = 0;
+      let totalCostCny = 0;
+      let totalCostHkd = 0;
+      let latestRate: number | null = null;
 
       for (const t of symbolTrades) {
         const price = Number(t.price);
         const qty = Number(t.quantity);
+        const rate = isHk ? Number(t.hkdToCnyRate) || getHkdToCnySync() : 1;
+        if (isHk) latestRate = rate;
+        const priceCny = price * rate;
         if (t.direction === 'BUY') {
-          buys.push({ price, remaining: qty });
+          buys.push({ priceCny, priceHkd: price, remaining: qty });
           totalRemaining += qty;
-          totalCost += price * qty;
+          totalCostCny += priceCny * qty;
+          totalCostHkd += price * qty;
         } else if (t.direction === 'SELL') {
           let sellQty = qty;
           while (sellQty > 0 && buys.length > 0) {
             const head = buys[0];
             const matched = Math.min(sellQty, head.remaining);
-            totalCost -= head.price * matched;
+            totalCostCny -= head.priceCny * matched;
+            totalCostHkd -= head.priceHkd * matched;
             head.remaining -= matched;
             sellQty -= matched;
             if (head.remaining === 0) buys.shift();
@@ -351,13 +574,17 @@ export class TradeService {
 
       if (totalRemaining <= 0) continue;
 
-      const avgCost = totalRemaining > 0 ? totalCost / totalRemaining : 0;
+      const avgCostHkd = totalCostHkd / totalRemaining;
+      const avgCostCny = totalCostCny / totalRemaining;
       result.push({
         symbol,
         stockName,
         remainingQuantity: totalRemaining,
-        averageCost: avgCost,
-        totalCost,
+        averageCost: avgCostHkd,
+        totalCost: totalCostHkd,
+        hkdToCnyRate: isHk ? (latestRate ?? getHkdToCnySync()) : null,
+        averageCostCny: avgCostCny,
+        totalCostCny: totalCostCny,
       });
     }
 
@@ -400,6 +627,28 @@ export class TradeService {
       .select('DISTINCT trade.symbol', 'symbol')
       .getRawMany<{ symbol: string }>();
     return rows.map((r) => r.symbol).filter(Boolean);
+  }
+
+  /** 用户历史交易过的所有股票（去重，含 symbol + stockName） */
+  async findAllTradedStocks(userId: number): Promise<{ symbol: string; stockName: string }[]> {
+    const rows = await this.repo
+      .createQueryBuilder('trade')
+      .select('trade.symbol', 'symbol')
+      .addSelect('trade.stockName', 'stockName')
+      .where('trade.userId = :userId', { userId })
+      .getRawMany<{ symbol: string; stockName: string }>();
+
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      if (!r.symbol) continue;
+      const existing = map.get(r.symbol);
+      if (!existing && r.stockName) {
+        map.set(r.symbol, r.stockName);
+      } else if (!existing && !r.stockName) {
+        map.set(r.symbol, '');
+      }
+    }
+    return [...map.entries()].map(([symbol, stockName]) => ({ symbol, stockName }));
   }
 
   /** 有交易记录的用户（用于持仓守护告警同步） */

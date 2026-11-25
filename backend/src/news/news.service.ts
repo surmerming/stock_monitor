@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Cron, SchedulerRegistry } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import axios from 'axios';
@@ -55,6 +55,26 @@ export class NewsService {
     private readonly articleRepo: Repository<NewsArticle>,
     private readonly schedulerRegistry: SchedulerRegistry,
   ) {}
+
+  async searchArchive(query: string) {
+    const q = typeof query === 'string' ? query.trim() : '';
+    if (q.length < 2 || q.length > 80) throw new BadRequestException('搜索词需为 2 至 80 个字符');
+    const items = await this.articleRepo
+      .createQueryBuilder('article')
+      .select([
+        'article.id',
+        'article.title',
+        'article.url',
+        'article.source',
+        'article.publishTime',
+        'article.summary',
+      ])
+      .where('LOCATE(:q, article.title) > 0 OR LOCATE(:q, article.summary) > 0', { q })
+      .orderBy('article.publishTime', 'DESC')
+      .take(20)
+      .getMany();
+    return { items, source: 'archive', query: q };
+  }
 
   /** 格式化新浪接口时间 */
   private toTimestamp(t?: number | string): number {

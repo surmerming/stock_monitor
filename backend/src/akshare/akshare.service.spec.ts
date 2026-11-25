@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { AkShareService } from './akshare.service';
 
 describe('AkShareService Tencent quote parsing', () => {
@@ -44,5 +45,72 @@ describe('AkShareService Tencent quote parsing', () => {
     expect(quote.turnover_rate).toBe(1.23);
     expect(quote.pe_ratio).toBe(15.67);
     expect(quote.volume_ratio).toBeUndefined();
+  });
+});
+
+describe('AkShareService backtest history', () => {
+  it('passes a bounded date range for backtests without changing ordinary chart requests', async () => {
+    const service = new AkShareService();
+    const fetch = jest
+      .spyOn(service as any, 'fetchChartFromTencent')
+      .mockResolvedValue([
+        { date: '2020-01-02', open: 10, high: 10, low: 10, close: 10, volume: 100 },
+      ]);
+    await service.getBacktestChart('159915', '2019-01-01', '2020-01-03');
+    expect(fetch).toHaveBeenCalledWith('sz159915', 'a_share', 'daily', {
+      start: '2019-01-01',
+      end: '2020-01-03',
+    });
+    fetch.mockClear();
+    await service.getChart('159915');
+    expect(fetch).toHaveBeenCalledWith('sz159915', 'a_share', 'daily');
+  });
+});
+
+describe('Backtest US history limit regression', () => {
+  it('requests 640 US bars while ordinary charts retain 320', async () => {
+    const get = jest.spyOn(axios, 'get').mockResolvedValue({
+      data: {
+        data: {
+          'usAAPL.OQ': {
+            qfqday: [
+              ['2024-01-02', '10', '11', '12', '9', '1000'],
+              ['2024-01-03', '11', '12', '13', '10', '1000'],
+            ],
+          },
+        },
+      },
+    });
+    try {
+      const service = new AkShareService();
+      const history = await service.getBacktestChart('AAPL', '2023-01-01', '2024-12-31');
+      expect(history.quotes).toHaveLength(2);
+      expect(get).toHaveBeenLastCalledWith(
+        expect.stringContaining('2023-01-01,2024-12-31,640,qfq'),
+        expect.any(Object),
+      );
+      await service.getChart('AAPL');
+      expect(get).toHaveBeenLastCalledWith(
+        expect.stringContaining('day,,,320,qfq'),
+        expect.any(Object),
+      );
+      get.mockResolvedValueOnce({
+        data: {
+          data: {
+            'usAAPL.OQ': {
+              qfqday: [
+                ['2024-01-02', 'bad', '11', '12', '9', '1000'],
+                ['2024-01-03', '11', '12', '13', '10', '1000'],
+              ],
+            },
+          },
+        },
+      });
+      const invalid = await service.getBacktestChart('AAPL', '2023-01-01', '2024-12-31');
+      expect(invalid.quotes).toHaveLength(2);
+      expect(invalid.quotes[0].open).toBeNaN(); // Engine must reject, never silently skip this day.
+    } finally {
+      get.mockRestore();
+    }
   });
 });

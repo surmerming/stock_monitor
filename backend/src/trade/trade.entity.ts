@@ -1,3 +1,13 @@
+import type { CaseData } from '../investment-case/investment-case.entity';
+import type { TradeFacts } from '../portfolio/portfolio.entity';
+export interface DecisionSnapshot {
+  caseVersion: number;
+  capturedAt: string;
+  caseSavedAt: string;
+  existedAtTrade: boolean;
+  data: CaseData;
+  tradeFacts: TradeFacts;
+}
 import {
   Column,
   CreateDateColumn,
@@ -43,6 +53,16 @@ export class Trade {
 
   @Column('decimal', { precision: 12, scale: 4, nullable: true })
   stopLoss: number | null;
+
+  @Column('decimal', { precision: 12, scale: 2, nullable: true })
+  fee: number | null;
+
+  /** 港股通交易用的港币兑人民币汇率（price/quantity/fee 都是港币，折算人民币用） */
+  @Column('decimal', { precision: 8, scale: 5, nullable: true })
+  hkdToCnyRate: number | null;
+
+  @Column({ type: 'json', nullable: true })
+  decisionSnapshot: DecisionSnapshot | null;
 
   @CreateDateColumn()
   createdAt: Date;

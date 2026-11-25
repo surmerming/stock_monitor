@@ -4,7 +4,7 @@ export interface NavItem {
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: '总览' },
+  { to: '/', label: '工作台' },
   { to: '/market', label: '大盘' },
   { to: '/news', label: '资讯' },
   { to: '/stocks', label: '个股' },

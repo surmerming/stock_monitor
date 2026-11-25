@@ -4,14 +4,18 @@ import { apiFetch } from '../utils/apiFetch';
 export function useWatchlist() {
   const [symbols, setSymbols] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     apiFetch('/api/watchlist')
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error('自选加载失败');
+        return res.json();
+      })
       .then((json) => {
         setSymbols(json.items.map((item: { symbol: string }) => item.symbol));
       })
-      .catch(() => {})
+      .catch(() => setError('自选加载失败，请刷新页面重试。'))
       .finally(() => setLoaded(true));
   }, []);
 
@@ -46,5 +50,5 @@ export function useWatchlist() {
     }
   }, []);
 
-  return { symbols, loaded, addSymbols, removeSymbol };
+  return { symbols, loaded, error, addSymbols, removeSymbol };
 }

@@ -36,6 +36,11 @@ export class NewsController {
     );
   }
 
+  @Get('search/archive')
+  searchArchive(@Query('q') q: string) {
+    return this.newsService.searchArchive(q);
+  }
+
   /** 获取单条资讯基础信息 */
   @Get(':id')
   getDetail(@Param('id', ParseIntPipe) id: number) {

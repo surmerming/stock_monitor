@@ -1,7 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { createChart, ColorType, CrosshairMode, LineSeries } from 'lightweight-charts';
 import type { BacktestResult, BacktestTrade, TBacktestResult } from '../../types';
-import { formatTurnover } from '../../utils/format';
 import { apiFetch } from '../../utils/apiFetch';
 import {
   BACKTEST_PRESET_STRATEGIES,
@@ -13,8 +12,8 @@ import {
 import './style.less';
 
 function getDefaultDates() {
-  const end = new Date();
-  const start = new Date();
+  const end = new Date(Date.now() + 8 * 3600000 - 86400000);
+  const start = new Date(end);
   start.setFullYear(start.getFullYear() - 1);
   return {
     start: start.toISOString().slice(0, 10),
@@ -39,7 +38,12 @@ export default function BacktestPage() {
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [error, setError] = useState('');
   const [activePreset, setActivePreset] = useState(BACKTEST_PRESET_STRATEGIES[0].name);
-  const chartContainerRef = useRef<HTMLDivElement>(null);
+  const [exitFilters, setExitFilters] = useState<BacktestScreenerFilter[]>([]);
+  const [feeBps, setFeeBps] = useState(5);
+  const [slippageBps, setSlippageBps] = useState(5);
+  const [lotSize, setLotSize] = useState(1);
+  const [submitted, setSubmitted] = useState('');
+  const [tSubmitted, setTSubmitted] = useState('');
 
   // 做T参数回测
   const [tSymbol, setTSymbol] = useState('159915');
@@ -51,9 +55,46 @@ export default function BacktestPage() {
   const [tMaxHold, setTMaxHold] = useState(3);
   const [tShrink, setTShrink] = useState(true);
   const [tShares, setTShares] = useState(2000);
+  const [tCapital, setTCapital] = useState(100000);
+  const [baseShares, setBaseShares] = useState(2000);
+  const [tFeeBps, setTFeeBps] = useState(5);
+  const [tSlippageBps, setTSlippageBps] = useState(5);
+  const [tLotSize, setTLotSize] = useState(100);
   const [tLoading, setTLoading] = useState(false);
   const [tResult, setTResult] = useState<TBacktestResult | null>(null);
   const [tError, setTError] = useState('');
+
+  const requestBody = JSON.stringify({
+    symbol: symbol.trim(),
+    filters,
+    exitFilters,
+    startDate,
+    endDate,
+    initialCapital,
+    positionSize,
+    stopLoss: stopLoss === '' ? undefined : stopLoss,
+    takeProfit: takeProfit === '' ? undefined : takeProfit,
+    holdDays: holdDays === '' ? 0 : holdDays,
+    feeBps,
+    slippageBps,
+    lotSize,
+  });
+  const tRequestBody = JSON.stringify({
+    symbol: tSymbol.trim(),
+    startDate: tStart,
+    endDate: tEnd,
+    pullbackPct: tPullback,
+    targetPct: tTarget,
+    stopPct: tStop,
+    maxHoldDays: tMaxHold,
+    requireShrink: tShrink,
+    tShares,
+    baseShares,
+    initialCapital: tCapital,
+    feeBps: tFeeBps,
+    slippageBps: tSlippageBps,
+    lotSize: tLotSize,
+  });
 
   const runT = useCallback(async () => {
     setTLoading(true);
@@ -62,46 +103,26 @@ export default function BacktestPage() {
       const res = await apiFetch('/api/backtest/t-strategy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          symbol: tSymbol,
-          startDate: tStart,
-          endDate: tEnd,
-          pullbackPct: tPullback,
-          targetPct: tTarget,
-          stopPct: tStop,
-          maxHoldDays: tMaxHold,
-          requireShrink: tShrink,
-          tShares,
-        }),
+        body: tRequestBody,
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || `回测失败 (${res.status})`);
       }
       setTResult(await res.json());
+      setTSubmitted(tRequestBody);
     } catch (e: any) {
       setTError(e.message || '回测失败');
       setTResult(null);
     } finally {
       setTLoading(false);
     }
-  }, [tSymbol, tStart, tEnd, tPullback, tTarget, tStop, tMaxHold, tShrink, tShares]);
-
-  const addFilter = () => {
-    setFilters([...filters, { field: 'macdGoldenCross', operator: 'gte', value: 1 }]);
-  };
-
-  const updateFilter = (index: number, patch: Partial<BacktestScreenerFilter>) => {
-    setFilters(filters.map((f, i) => (i === index ? { ...f, ...patch } : f)));
-  };
-
-  const removeFilter = (index: number) => {
-    setFilters(filters.filter((_, i) => i !== index));
-  };
+  }, [tRequestBody]);
 
   const loadPreset = (preset: (typeof BACKTEST_PRESET_STRATEGIES)[0]) => {
     setFilters([...preset.filters]);
     setActivePreset(preset.name);
+    setExitFilters([]);
   };
 
   const runBacktest = useCallback(async () => {
@@ -112,101 +133,22 @@ export default function BacktestPage() {
       const res = await apiFetch('/api/backtest/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          symbol: symbol.trim(),
-          filters,
-          startDate,
-          endDate,
-          initialCapital,
-          positionSize,
-          stopLoss: stopLoss || undefined,
-          takeProfit: takeProfit || undefined,
-          holdDays: holdDays || undefined,
-        }),
+        body: requestBody,
       });
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `HTTP ${res.status}`);
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || `HTTP ${res.status}`);
       }
       const data = await res.json();
       setResult(data);
+      setSubmitted(requestBody);
     } catch (err: any) {
       setError(err.message || '回测失败');
       setResult(null);
     } finally {
       setLoading(false);
     }
-  }, [
-    symbol,
-    filters,
-    startDate,
-    endDate,
-    initialCapital,
-    positionSize,
-    stopLoss,
-    takeProfit,
-    holdDays,
-  ]);
-
-  useEffect(() => {
-    if (!result || !chartContainerRef.current) return;
-    const el = chartContainerRef.current;
-    el.innerHTML = '';
-
-    const chart = createChart(el, {
-      width: el.clientWidth,
-      height: 360,
-      layout: {
-        background: { type: ColorType.Solid, color: '#ffffff' },
-        textColor: '#8892a4',
-        fontSize: 11,
-      },
-      grid: {
-        vertLines: { color: '#f0f2f5' },
-        horzLines: { color: '#f0f2f5' },
-      },
-      crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#f0f2f5' },
-      timeScale: { borderColor: '#f0f2f5', timeVisible: false },
-    });
-
-    const equitySeries = chart.addSeries(LineSeries, {
-      color: '#5b8def',
-      lineWidth: 2,
-      title: '策略净值',
-    });
-    equitySeries.setData(
-      result.equity.map((e) => ({
-        time: e.date as string,
-        value: e.value,
-      })),
-    );
-
-    const benchSeries = chart.addSeries(LineSeries, {
-      color: '#9b9da3',
-      lineWidth: 1,
-      lineStyle: 2,
-      title: '基准(买入持有)',
-    });
-    benchSeries.setData(
-      result.benchmark.map((e) => ({
-        time: e.date as string,
-        value: e.value,
-      })),
-    );
-
-    chart.timeScale().fitContent();
-
-    const handleResize = () => {
-      chart.applyOptions({ width: el.clientWidth });
-    };
-    window.addEventListener('resize', handleResize);
-
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      chart.remove();
-    };
-  }, [result]);
+  }, [requestBody, symbol, filters.length]);
 
   return (
     <div className="bt-page">
@@ -303,64 +245,34 @@ export default function BacktestPage() {
             </div>
           </div>
 
-          <div className="bt-filters">
-            <div className="bt-filters__head">
-              <h4 className="bt-filters__title">买入条件</h4>
-              <button className="bt-filters__add" onClick={addFilter}>
-                + 添加指标
-              </button>
-            </div>
-            {filters.map((f, i) => (
-              <div key={i} className="bt-filter-row">
-                <select
-                  className="bt-filter-row__field"
-                  value={f.field}
-                  onChange={(e) => updateFilter(i, { field: e.target.value })}
-                >
-                  {BACKTEST_INDICATOR_OPTIONS.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="bt-filter-row__op"
-                  value={f.operator}
-                  onChange={(e) =>
-                    updateFilter(i, {
-                      operator: e.target.value as BacktestScreenerFilter['operator'],
-                    })
-                  }
-                >
-                  {BACKTEST_OPERATORS.map((op) => (
-                    <option key={op.key} value={op.key}>
-                      {op.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className="bt-filter-row__val"
-                  type="number"
-                  value={f.value}
-                  onChange={(e) => updateFilter(i, { value: +e.target.value })}
-                />
-                {f.operator === 'between' && (
-                  <>
-                    <span className="bt-filter-row__sep">~</span>
-                    <input
-                      className="bt-filter-row__val"
-                      type="number"
-                      value={f.value2 ?? 0}
-                      onChange={(e) => updateFilter(i, { value2: +e.target.value })}
-                    />
-                  </>
-                )}
-                <button className="bt-filter-row__del" onClick={() => removeFilter(i)}>
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
+          <CostInputs
+            fee={feeBps}
+            setFee={setFeeBps}
+            slip={slippageBps}
+            setSlip={setSlippageBps}
+            lot={lotSize}
+            setLot={setLotSize}
+          />
+          <p className="bt-notice">
+            收盘确认 →
+            次日开盘执行。止盈止损也是收盘确认；最大持仓按交易日计算，0表示不限制。期末模拟清仓。默认费用与滑点仅为示例估计。
+          </p>
+          <FilterEditor
+            title="买入条件（全部满足）"
+            filters={filters}
+            onChange={(next) => {
+              setFilters(next);
+              setActivePreset('');
+            }}
+          />
+          <FilterEditor
+            title="卖出条件（全部满足，可留空）"
+            filters={exitFilters}
+            onChange={setExitFilters}
+          />
+          <p className="bt-notice">
+            卖出条件留空时，仅由止盈、止损、持仓到期或回测结束退出，不会因为买入条件消失而卖出。
+          </p>
 
           <button
             className="bt-page__run"
@@ -378,6 +290,7 @@ export default function BacktestPage() {
                 {result.symbolName} ({result.symbol}) 回测结果
               </h3>
 
+              <ResultInfo result={result} stale={submitted !== requestBody} />
               <div className="bt-stats">
                 <StatCard
                   label="总收益"
@@ -391,8 +304,12 @@ export default function BacktestPage() {
                 />
                 <StatCard
                   label="年化收益"
-                  value={`${result.stats.annualizedReturn >= 0 ? '+' : ''}${result.stats.annualizedReturn.toFixed(2)}%`}
-                  trend={result.stats.annualizedReturn >= 0 ? 'up' : 'down'}
+                  value={
+                    result.stats.annualizedReturn == null
+                      ? '不适用'
+                      : `${result.stats.annualizedReturn.toFixed(2)}%`
+                  }
+                  trend={(result.stats.annualizedReturn ?? 0) >= 0 ? 'up' : 'down'}
                 />
                 <StatCard
                   label="最大回撤"
@@ -406,12 +323,24 @@ export default function BacktestPage() {
                   trend={result.stats.winRate >= 50 ? 'up' : 'down'}
                 />
                 <StatCard
-                  label="盈亏比"
+                  label="利润因子"
                   value={
-                    result.stats.profitFactor === Infinity
-                      ? '∞'
+                    result.stats.profitFactor == null
+                      ? '无亏损样本'
                       : result.stats.profitFactor.toFixed(2)
                   }
+                />
+                <StatCard
+                  label="平均盈亏比"
+                  value={result.stats.payoffRatio?.toFixed(2) ?? '样本不足'}
+                />
+                <StatCard
+                  label="超额收益"
+                  value={`${result.stats.excessReturn.toFixed(2)}个百分点`}
+                />
+                <StatCard
+                  label="费用合计（不含滑点）"
+                  value={formatMoney(result.stats.totalFees)}
                 />
                 <StatCard label="交易次数" value={`${result.stats.totalTrades}`} />
                 <StatCard label="平均持仓" value={`${result.stats.avgHoldDays.toFixed(1)}天`} />
@@ -432,10 +361,7 @@ export default function BacktestPage() {
                 />
               </div>
 
-              <div className="bt-chart">
-                <h4 className="bt-chart__title">净值曲线</h4>
-                <div ref={chartContainerRef} className="bt-chart__canvas" />
-              </div>
+              <ResultCharts result={result} />
 
               {result.trades.length > 0 && (
                 <div className="bt-trades">
@@ -443,12 +369,14 @@ export default function BacktestPage() {
                   <div className="bt-trades__table">
                     <div className="bt-trades__head">
                       <span className="bt-trades__col bt-trades__col--idx">#</span>
-                      <span className="bt-trades__col bt-trades__col--date">买入日期</span>
+                      <span className="bt-trades__col bt-trades__col--date">信号 / 买入日期</span>
                       <span className="bt-trades__col bt-trades__col--price">买入价</span>
                       <span className="bt-trades__col bt-trades__col--date">卖出日期</span>
                       <span className="bt-trades__col bt-trades__col--price">卖出价</span>
                       <span className="bt-trades__col bt-trades__col--pnl">盈亏%</span>
-                      <span className="bt-trades__col bt-trades__col--pnl">盈亏额</span>
+                      <span className="bt-trades__col bt-trades__col--pnl">
+                        净盈亏 / 费用 / 股数
+                      </span>
                       <span className="bt-trades__col bt-trades__col--hold">持仓天</span>
                       <span className="bt-trades__col bt-trades__col--reason">退出原因</span>
                     </div>
@@ -471,7 +399,7 @@ export default function BacktestPage() {
             }}
           >
             <h3 className="bt-result__title" style={{ marginBottom: 12 }}>
-              做T参数回测（低吸回踩MA20 → 达标高抛）
+              底仓 + 跨日低吸回测（非日内做T）
             </h3>
             <div className="bt-config__row">
               <label className="bt-config__label">代码</label>
@@ -532,9 +460,7 @@ export default function BacktestPage() {
                 value={tShares}
                 onChange={(e) => setTShares(+e.target.value)}
               />
-              <label
-                style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}
-              >
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                 <input
                   type="checkbox"
                   checked={tShrink}
@@ -542,15 +468,44 @@ export default function BacktestPage() {
                 />
                 要求缩量
               </label>
-              <button
-                className="bt-page__run"
-                onClick={runT}
-                disabled={tLoading || !tSymbol.trim()}
-                style={{ marginLeft: 'auto' }}
-              >
-                {tLoading ? '回测中...' : '运行做T回测'}
-              </button>
             </div>
+            <div className="bt-config__row">
+              <label className="bt-config__label">初始总资金</label>
+              <input
+                aria-label="做T初始总资金"
+                className="bt-config__input"
+                type="number"
+                value={tCapital}
+                onChange={(e) => setTCapital(+e.target.value)}
+              />
+              <label className="bt-config__label">底仓股数</label>
+              <input
+                aria-label="底仓股数"
+                className="bt-config__input"
+                type="number"
+                value={baseShares}
+                onChange={(e) => setBaseShares(+e.target.value)}
+              />
+            </div>
+            <CostInputs
+              fee={tFeeBps}
+              setFee={setTFeeBps}
+              slip={tSlippageBps}
+              setSlip={setTSlippageBps}
+              lot={tLotSize}
+              setLot={setTLotSize}
+            />
+            <p className="bt-notice">
+              底仓首次开盘建立；机动仓使用剩余现金，收盘确认低吸后次日开盘买入，至少下一交易日可卖。盘中双触发先止损，跳空止损按开盘价；基准为相同底仓与闲置现金。
+            </p>
+            <button
+              className="bt-page__run"
+              onClick={runT}
+              disabled={tLoading || !tSymbol.trim()}
+              style={{ marginLeft: 'auto' }}
+            >
+              {tLoading ? '回测中...' : '运行做T回测'}
+            </button>
             {tError && <div className="bt-page__error">{tError}</div>}
           </div>
 
@@ -559,7 +514,16 @@ export default function BacktestPage() {
               <h3 className="bt-result__title">
                 {tResult.symbolName} 做T结果（共 {tResult.stats.tCount} 次T）
               </h3>
+              <ResultInfo result={tResult} stale={tSubmitted !== tRequestBody} />
+              <ResultCharts result={tResult} />
               <div className="bt-stats">
+                <StatCard label="组合扣费收益" value={`${tResult.stats.totalReturn.toFixed(2)}%`} />
+                <StatCard
+                  label="做T增量收益"
+                  value={`${tResult.stats.excessReturn.toFixed(2)}个百分点`}
+                />
+                <StatCard label="费用合计（含底仓）" value={formatMoney(tResult.stats.totalFees)} />
+                <StatCard label="资金不足跳过" value={`${tResult.stats.skippedSignals}次`} />
                 <StatCard label="T胜率" value={`${tResult.stats.winRate.toFixed(1)}%`} />
                 <StatCard
                   label="平均每次T"
@@ -567,33 +531,31 @@ export default function BacktestPage() {
                 />
                 <StatCard
                   label={`T累计盈亏(每笔${tResult.stats.tShares}股)`}
-                  value={formatTurnover(tResult.stats.totalProfit)}
+                  value={formatMoney(tResult.stats.totalProfit)}
                 />
                 <StatCard
-                  label="买入持有同期"
+                  label="不做T同期（底仓+现金）"
                   value={`${tResult.stats.buyHoldReturn >= 0 ? '+' : ''}${tResult.stats.buyHoldReturn.toFixed(1)}%`}
                 />
+                <StatCard label="组合最大回撤" value={`${tResult.stats.maxDrawdown.toFixed(1)}%`} />
                 <StatCard
-                  label="组合最大回撤"
-                  value={`${tResult.stats.maxDrawdown.toFixed(1)}%`}
-                />
-                <StatCard
-                  label="止损/达标/超时"
+                  label="止损/达标/超时/期末"
                   value={`${tResult.stats.reasons.t_stop ?? 0}/${
                     tResult.stats.reasons.t_target ?? 0
-                  }/${tResult.stats.reasons.t_timeout ?? 0}`}
+                  }/${tResult.stats.reasons.t_timeout ?? 0}/${tResult.stats.reasons.end ?? 0}`}
                 />
               </div>
+              <p className="bt-notice">以下显示最近50笔；完整交易和逐日数据可下载报告。</p>
               {tResult.trades.length > 0 && (
                 <div className="bt-trades">
                   <div className="bt-trades__head">
                     <span className="bt-trades__col bt-trades__col--idx">#</span>
-                    <span className="bt-trades__col bt-trades__col--date">买入日期</span>
+                    <span className="bt-trades__col bt-trades__col--date">信号 / 买入日期</span>
                     <span className="bt-trades__col bt-trades__col--price">买入价</span>
                     <span className="bt-trades__col bt-trades__col--date">卖出日期</span>
                     <span className="bt-trades__col bt-trades__col--price">卖出价</span>
                     <span className="bt-trades__col bt-trades__col--pnl">盈亏%</span>
-                    <span className="bt-trades__col bt-trades__col--pnl">盈亏额</span>
+                    <span className="bt-trades__col bt-trades__col--pnl">净盈亏 / 费用 / 股数</span>
                     <span className="bt-trades__col bt-trades__col--hold">持有天</span>
                     <span className="bt-trades__col bt-trades__col--reason">退出原因</span>
                   </div>
@@ -636,7 +598,11 @@ function TradeRow({ trade, index }: { trade: BacktestTrade; index: number }) {
   return (
     <div className={`bt-trades__row bt-trades__row--${trend}`}>
       <span className="bt-trades__col bt-trades__col--idx">{index}</span>
-      <span className="bt-trades__col bt-trades__col--date">{trade.entryDate}</span>
+      <span className="bt-trades__col bt-trades__col--date">
+        {trade.signalDate}
+        <br />
+        {trade.entryDate}
+      </span>
       <span className="bt-trades__col bt-trades__col--price">{trade.entryPrice.toFixed(2)}</span>
       <span className="bt-trades__col bt-trades__col--date">{trade.exitDate}</span>
       <span className="bt-trades__col bt-trades__col--price">{trade.exitPrice.toFixed(2)}</span>
@@ -646,7 +612,11 @@ function TradeRow({ trade, index }: { trade: BacktestTrade; index: number }) {
       </span>
       <span className={`bt-trades__col bt-trades__col--pnl bt-trades__${trend}`}>
         {isWin ? '+' : ''}
-        {formatTurnover(trade.pnl)}
+        {formatMoney(trade.pnl)}
+        <br />
+        <small>
+          费 {formatMoney(trade.fees)} · {trade.shares}股
+        </small>
       </span>
       <span className="bt-trades__col bt-trades__col--hold">{trade.holdDays}</span>
       <span className="bt-trades__col bt-trades__col--reason">
@@ -654,4 +624,241 @@ function TradeRow({ trade, index }: { trade: BacktestTrade; index: number }) {
       </span>
     </div>
   );
+}
+
+function CostInputs({
+  fee,
+  setFee,
+  slip,
+  setSlip,
+  lot,
+  setLot,
+}: {
+  fee: number;
+  setFee: (n: number) => void;
+  slip: number;
+  setSlip: (n: number) => void;
+  lot: number;
+  setLot: (n: number) => void;
+}) {
+  return (
+    <div className="bt-config__row">
+      <label>
+        每边费用(bp){' '}
+        <input
+          aria-label="每边费用基点"
+          className="bt-config__input bt-config__input--sm"
+          type="number"
+          min={0}
+          max={1000}
+          value={fee}
+          onChange={(e) => setFee(+e.target.value)}
+        />
+      </label>
+      <label>
+        每边滑点(bp){' '}
+        <input
+          aria-label="每边滑点基点"
+          className="bt-config__input bt-config__input--sm"
+          type="number"
+          min={0}
+          max={1000}
+          value={slip}
+          onChange={(e) => setSlip(+e.target.value)}
+        />
+      </label>
+      <label>
+        交易单位(股){' '}
+        <input
+          aria-label="交易单位股数"
+          className="bt-config__input bt-config__input--sm"
+          type="number"
+          min={1}
+          step={1}
+          value={lot}
+          onChange={(e) => setLot(+e.target.value)}
+        />
+      </label>
+      <small>1bp=0.01%；费用为综合估计，滑点反映在成交价中。请按市场和品种设置。</small>
+    </div>
+  );
+}
+
+function FilterEditor({
+  title,
+  filters,
+  onChange,
+}: {
+  title: string;
+  filters: BacktestScreenerFilter[];
+  onChange: (f: BacktestScreenerFilter[]) => void;
+}) {
+  const update = (i: number, patch: Partial<BacktestScreenerFilter>) =>
+    onChange(filters.map((f, j) => (i === j ? { ...f, ...patch } : f)));
+  return (
+    <div className="bt-filters">
+      <div className="bt-filters__head">
+        <h4 className="bt-filters__title">{title}</h4>
+        <button
+          className="bt-filters__add"
+          onClick={() => onChange([...filters, { field: 'macdHist', operator: 'lt', value: 0 }])}
+        >
+          + 添加指标
+        </button>
+      </div>
+      {!filters.length && <p className="bt-notice">尚未设置条件</p>}
+      {filters.map((f, i) => (
+        <div key={i} className="bt-filter-row">
+          <select
+            aria-label={`${title}指标${i + 1}`}
+            className="bt-filter-row__field"
+            value={f.field}
+            onChange={(e) => update(i, { field: e.target.value })}
+          >
+            {BACKTEST_INDICATOR_OPTIONS.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label={`${title}比较${i + 1}`}
+            className="bt-filter-row__op"
+            value={f.operator}
+            onChange={(e) =>
+              update(i, { operator: e.target.value as BacktestScreenerFilter['operator'] })
+            }
+          >
+            {BACKTEST_OPERATORS.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <input
+            aria-label={`${title}阈值${i + 1}`}
+            className="bt-filter-row__val"
+            type="number"
+            value={f.value}
+            onChange={(e) => update(i, { value: +e.target.value })}
+          />
+          {f.operator === 'between' && (
+            <>
+              <span>至</span>
+              <input
+                aria-label={`${title}上限${i + 1}`}
+                className="bt-filter-row__val"
+                type="number"
+                value={f.value2 ?? 0}
+                onChange={(e) => update(i, { value2: +e.target.value })}
+              />
+            </>
+          )}
+          <button
+            aria-label={`删除${title}${i + 1}`}
+            className="bt-filter-row__del"
+            onClick={() => onChange(filters.filter((_, j) => i !== j))}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ResultInfo({ result, stale }: { result: BacktestResult; stale: boolean }) {
+  const m = result.metadata;
+  const download = () => {
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }),
+    );
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `backtest-${result.symbol}-${m.actualStart}-${m.actualEnd}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <div className="bt-report">
+      {stale && <p className="bt-page__error">参数已修改，以下仍为上次运行结果，请重新回测。</p>}
+      <p>
+        请求：{m.requestedStart} 至 {m.requestedEnd} · 实际：{m.actualStart} 至 {m.actualEnd} ·{' '}
+        {m.tradingDays}个交易日 · 预热{m.warmupBars}根
+      </p>
+      <p>
+        {m.source} · {m.adjustment} · 生成于{' '}
+        {new Date(m.generatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}（上海）
+      </p>
+      <p>{m.execution}</p>
+      <ul>
+        {m.warnings.map((w) => (
+          <li key={w}>{w}</li>
+        ))}
+      </ul>
+      <details>
+        <summary>查看本次运行参数</summary>
+        <pre>{JSON.stringify(m.parameters, null, 2)}</pre>
+      </details>
+      <button className="bt-filters__add" onClick={download}>
+        下载完整回测报告（JSON）
+      </button>
+    </div>
+  );
+}
+
+function ResultCharts({ result }: { result: BacktestResult }) {
+  const equityRef = useRef<HTMLDivElement>(null);
+  const drawdownRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!equityRef.current || !drawdownRef.current) return;
+    const makeChart = (el: HTMLDivElement, height: number) =>
+      createChart(el, {
+        width: el.clientWidth,
+        height,
+        layout: { background: { type: ColorType.Solid, color: '#ffffff' }, textColor: '#687386' },
+        grid: { vertLines: { color: '#f0f2f5' }, horzLines: { color: '#f0f2f5' } },
+        crosshair: { mode: CrosshairMode.Normal },
+        timeScale: { timeVisible: false },
+      });
+    const chart = makeChart(equityRef.current, 300);
+    chart
+      .addSeries(LineSeries, { color: '#5b8def', lineWidth: 2, title: '账户净值' })
+      .setData(result.equity.map((p) => ({ time: p.date, value: p.value })));
+    chart
+      .addSeries(LineSeries, { color: '#9b9da3', lineWidth: 1, title: '基准', lineStyle: 2 })
+      .setData(result.benchmark.map((p) => ({ time: p.date, value: p.value })));
+    const dd = makeChart(drawdownRef.current, 150);
+    dd.addSeries(LineSeries, {
+      color: '#e47745',
+      lineWidth: 2,
+      title: '回撤%',
+      priceFormat: { type: 'custom', formatter: (v: number) => `${v.toFixed(2)}%` },
+    }).setData(result.drawdown.map((p) => ({ time: p.date, value: p.value })));
+    chart.timeScale().fitContent();
+    dd.timeScale().fitContent();
+    const observer = new ResizeObserver(() => {
+      if (equityRef.current) chart.applyOptions({ width: equityRef.current.clientWidth });
+      if (drawdownRef.current) dd.applyOptions({ width: drawdownRef.current.clientWidth });
+    });
+    observer.observe(equityRef.current);
+    observer.observe(drawdownRef.current);
+    return () => {
+      observer.disconnect();
+      chart.remove();
+      dd.remove();
+    };
+  }, [result]);
+  return (
+    <div className="bt-chart">
+      <h4>账户净值与基准（扣费后）</h4>
+      <div ref={equityRef} />
+      <h4>每日回撤</h4>
+      <div ref={drawdownRef} />
+    </div>
+  );
+}
+
+function formatMoney(value: number) {
+  return value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }

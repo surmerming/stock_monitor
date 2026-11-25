@@ -1,4 +1,15 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query, Request } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+  Request,
+} from '@nestjs/common';
 import { TradeService } from './trade.service';
 
 @Controller('trades')
@@ -9,36 +20,42 @@ export class TradeController {
   async findAll(
     @Request() req: any,
     @Query('keyword') keyword?: string,
+    @Query('symbol') symbol?: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
     const items = await this.tradeService.findAll(req.user.userId, {
       keyword,
+      symbol,
       startDate,
       endDate,
     });
     return { items };
   }
 
+  @Get('symbols')
+  async getSymbols(@Request() req: any) {
+    return this.tradeService.findAllTradedStocks(req.user.userId);
+  }
+
   @Get('stats')
   async getStats(
     @Request() req: any,
     @Query('keyword') keyword?: string,
+    @Query('symbol') symbol?: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
   ) {
     return this.tradeService.getStats(req.user.userId, {
       keyword,
+      symbol,
       startDate,
       endDate,
     });
   }
 
   @Get('holdings')
-  async getHoldings(
-    @Request() req: any,
-    @Query('keyword') keyword?: string,
-  ) {
+  async getHoldings(@Request() req: any, @Query('keyword') keyword?: string) {
     return this.tradeService.getHoldings(req.user.userId, keyword);
   }
 
@@ -48,10 +65,7 @@ export class TradeController {
   }
 
   @Get('lots')
-  async getLots(
-    @Request() req: any,
-    @Query('symbol') symbol?: string,
-  ) {
+  async getLots(@Request() req: any, @Query('symbol') symbol?: string) {
     if (!symbol) return { lots: [] };
     return this.tradeService.getLots(req.user.userId, symbol);
   }

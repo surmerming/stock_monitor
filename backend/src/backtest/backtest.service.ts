@@ -1,8 +1,8 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { AkShareService, ChartQuote } from '../akshare/akshare.service';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { AkShareService } from '../akshare/akshare.service';
 import { StockService } from '../stock/stock.service';
 import { getCnName } from '../common/cn-names';
-import { OHLCV, computeIndicators } from '../screener/technical.util';
+import { OHLCV, computeIndicators, TECHNICAL_FIELDS } from '../screener/technical.util';
 
 export interface BacktestFilter {
   field: string;
@@ -10,521 +10,659 @@ export interface BacktestFilter {
   value: number;
   value2?: number;
 }
-
-export interface BacktestQuery {
+interface CommonQuery {
   symbol: string;
-  filters: BacktestFilter[];
   startDate: string;
   endDate: string;
   initialCapital?: number;
+  feeBps?: number;
+  slippageBps?: number;
+  lotSize?: number;
+}
+export interface BacktestQuery extends CommonQuery {
+  filters: BacktestFilter[];
+  exitFilters?: BacktestFilter[];
   positionSize?: number;
   stopLoss?: number;
   takeProfit?: number;
   holdDays?: number;
 }
-
+export interface TBacktestQuery extends CommonQuery {
+  pullbackPct?: number;
+  targetPct?: number;
+  stopPct?: number;
+  maxHoldDays?: number;
+  requireShrink?: boolean;
+  tShares?: number;
+  baseShares?: number;
+}
 interface DayBar extends OHLCV {
   date: string;
 }
-
-interface Trade {
+export interface Trade {
+  signalDate: string;
   entryDate: string;
   entryPrice: number;
   exitDate: string;
   exitPrice: number;
+  shares: number;
+  fees: number;
   pnl: number;
   pnlPercent: number;
   holdDays: number;
-  exitReason: 'signal' | 'stop_loss' | 'take_profit' | 'max_hold' | 'end';
+  exitReason:
+    | 'signal'
+    | 'stop_loss'
+    | 'take_profit'
+    | 'max_hold'
+    | 'end'
+    | 't_target'
+    | 't_stop'
+    | 't_timeout';
 }
-
+type Point = { date: string; value: number };
+interface Lot {
+  entryIdx: number;
+  entryPrice: number;
+  shares: number;
+  fee: number;
+  signalDate: string;
+}
+interface Metadata {
+  requestedStart: string;
+  requestedEnd: string;
+  actualStart: string;
+  actualEnd: string;
+  warmupBars: number;
+  tradingDays: number;
+  source: string;
+  adjustment: string;
+  generatedAt: string;
+  warnings: string[];
+  parameters: Record<string, unknown>;
+  execution: string;
+}
 export interface BacktestResult {
   symbol: string;
   symbolName: string;
   trades: Trade[];
-  equity: { date: string; value: number }[];
-  benchmark: { date: string; value: number }[];
-  stats: {
-    totalReturn: number;
-    benchmarkReturn: number;
-    annualizedReturn: number;
-    maxDrawdown: number;
-    sharpeRatio: number;
-    winRate: number;
-    profitFactor: number;
-    totalTrades: number;
-    avgHoldDays: number;
-    avgPnlPercent: number;
-    maxWin: number;
-    maxLoss: number;
+  equity: Point[];
+  benchmark: Point[];
+  drawdown: Point[];
+  metadata: Metadata;
+  stats: ReturnType<typeof statistics>;
+}
+export interface TBacktestResult extends Omit<BacktestResult, 'stats'> {
+  stats: ReturnType<typeof statistics> & {
+    tCount: number;
+    totalProfit: number;
+    cumTPct: number;
+    buyHoldReturn: number;
+    reasons: Record<string, number>;
+    tShares: number;
+    baseShares: number;
+    skippedSignals: number;
+  };
+}
+export type TTrade = Trade;
+
+function statistics(
+  equity: Point[],
+  benchmark: Point[],
+  trades: Trade[],
+  capital: number,
+  totalFees: number,
+) {
+  let peak = capital;
+  let maxDrawdown = 0;
+  // Include the first day's return against initial cash, including entry costs.
+  let previous = capital;
+  const returns = equity.map(({ value }) => {
+    peak = Math.max(peak, value);
+    maxDrawdown = Math.max(maxDrawdown, ((peak - value) / peak) * 100);
+    const r = value / previous - 1;
+    previous = value;
+    return r;
+  });
+  const final = equity[equity.length - 1].value;
+  const totalReturn = (final / capital - 1) * 100;
+  const benchmarkReturn = (benchmark[benchmark.length - 1].value / capital - 1) * 100;
+  const wins = trades.filter((t) => t.pnl > 0);
+  const losses = trades.filter((t) => t.pnl < 0);
+  const profit = wins.reduce((s, t) => s + t.pnl, 0);
+  const loss = -losses.reduce((s, t) => s + t.pnl, 0);
+  const mean = returns.reduce((s, r) => s + r, 0) / returns.length;
+  const variance =
+    returns.length > 1
+      ? returns.reduce((s, r) => s + (r - mean) ** 2, 0) / (returns.length - 1)
+      : 0;
+  const annualized = (Math.pow(final / capital, 252 / equity.length) - 1) * 100;
+  return {
+    totalReturn,
+    benchmarkReturn,
+    excessReturn: totalReturn - benchmarkReturn,
+    annualizedReturn: Number.isFinite(annualized) ? annualized : null,
+    maxDrawdown,
+    sharpeRatio: variance > 0 ? (mean / Math.sqrt(variance)) * Math.sqrt(252) : 0,
+    profitFactor: loss > 0 ? profit / loss : null,
+    payoffRatio:
+      wins.length && losses.length ? profit / wins.length / (loss / losses.length) : null,
+    winRate: trades.length ? (wins.length / trades.length) * 100 : 0,
+    totalTrades: trades.length,
+    avgHoldDays: trades.length ? trades.reduce((s, t) => s + t.holdDays, 0) / trades.length : 0,
+    avgPnlPercent: trades.length ? trades.reduce((s, t) => s + t.pnlPercent, 0) / trades.length : 0,
+    maxWin: Math.max(0, ...trades.map((t) => t.pnlPercent)),
+    maxLoss: Math.min(0, ...trades.map((t) => t.pnlPercent)),
+    totalFees,
   };
 }
 
 @Injectable()
 export class BacktestService {
-  private readonly logger = new Logger(BacktestService.name);
-
   constructor(
     private readonly akShareService: AkShareService,
     private readonly stockService: StockService,
   ) {}
 
-  private async fetchBars(symbol: string, startDate: string, endDate: string): Promise<DayBar[]> {
-    const { akshare: akSymbol } = this.stockService.normalizeSymbol(symbol);
-    const chart = await this.akShareService.getChart(akSymbol, 'daily');
-
-    if (!chart?.quotes) return [];
-
-    return chart.quotes
-      .filter((q: ChartQuote) => q.close != null)
-      .map((q: ChartQuote) => ({
-        date: q.date || '',
-        open: q.open ?? q.close,
-        high: q.high ?? q.close,
-        low: q.low ?? q.close,
-        close: q.close,
-        volume: q.volume ?? 0,
-      }))
-      .filter((bar) => bar.date >= startDate && bar.date <= endDate);
-  }
-
-  private matchFilter(val: number | null, filter: BacktestFilter): boolean {
-    if (val == null) return false;
-    switch (filter.operator) {
-      case 'gt':
-        return val > filter.value;
-      case 'lt':
-        return val < filter.value;
-      case 'gte':
-        return val >= filter.value;
-      case 'lte':
-        return val <= filter.value;
-      case 'between':
-        return val >= filter.value && val <= (filter.value2 ?? Infinity);
-      default:
-        return true;
+  private number(
+    value: unknown,
+    name: string,
+    min: number,
+    max: number,
+    integer = false,
+  ): asserts value is number {
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value < min ||
+      value > max ||
+      (integer && !Number.isInteger(value))
+    ) {
+      throw new BadRequestException(
+        `${name}必须为${min}至${max}之间的${integer ? '整数' : '有效数值'}`,
+      );
     }
   }
 
-  private computeRollingIndicators(
-    bars: OHLCV[],
-    windowSize: number,
-  ): Record<string, number | null> {
-    if (bars.length < windowSize) {
-      return computeIndicators(bars);
-    }
-    return computeIndicators(bars.slice(-windowSize));
-  }
-
-  private checkSignal(bars: DayBar[], endIdx: number, filters: BacktestFilter[]): boolean {
-    const window = bars.slice(0, endIdx + 1);
-    const indicators = this.computeRollingIndicators(window, 300);
-
-    const price = window[window.length - 1].close;
-    const prevClose = window.length >= 2 ? window[window.length - 2].close : price;
-    const changePercent = prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0;
-    const vol = window[window.length - 1].volume;
-    const high = window[window.length - 1].high;
-    const low = window[window.length - 1].low;
-
-    const fieldValues: Record<string, number | null> = {
-      ...indicators,
-      price,
-      changePercent,
-      volume: vol,
-      amplitude: prevClose > 0 ? ((high - low) / prevClose) * 100 : null,
-      turnover: vol * price,
-    };
-
-    return filters.every((f) => this.matchFilter(fieldValues[f.field] ?? null, f));
-  }
-
-  async run(query: BacktestQuery): Promise<BacktestResult> {
-    const {
-      symbol,
-      filters,
-      startDate,
-      endDate,
-      initialCapital = 100000,
-      positionSize = 100,
-      stopLoss,
-      takeProfit,
-      holdDays = 0,
-    } = query;
-
-    const allBars = await this.fetchBars(symbol, startDate, endDate);
-    if (allBars.length === 0) {
-      throw new BadRequestException(`未找到 ${symbol} 在所选时间范围内的历史行情`);
-    }
-
-    const startIdx = allBars.findIndex((b) => b.date >= startDate);
-    if (startIdx < 0) throw new BadRequestException('起始日期不在可用历史行情范围内');
-
-    let symbolName = symbol;
-    try {
-      const { akshare: akSymbol } = this.stockService.normalizeSymbol(symbol);
-      const q = await this.akShareService.getQuote(akSymbol);
-      symbolName = getCnName(akSymbol, q?.name || symbol);
-    } catch {}
-
-    const trades: Trade[] = [];
-    const equity: { date: string; value: number }[] = [];
-    const benchmark: { date: string; value: number }[] = [];
-
-    let cash = initialCapital;
-    let position = 0;
-    let entryPrice = 0;
-    let entryDate = '';
-    let entryIdx = 0;
-
-    const benchStartPrice = allBars[startIdx].close;
-    const sizeRatio = positionSize / 100;
-
-    for (let i = startIdx; i < allBars.length; i++) {
-      const bar = allBars[i];
-      const currentValue = position > 0 ? cash + position * bar.close : cash;
-
-      equity.push({ date: bar.date, value: currentValue });
-      benchmark.push({
-        date: bar.date,
-        value: initialCapital * (bar.close / benchStartPrice),
-      });
-
-      if (position > 0) {
-        const pnlPct = ((bar.close - entryPrice) / entryPrice) * 100;
-        const daysHeld = i - entryIdx;
-        let exitReason: Trade['exitReason'] | null = null;
-
-        if (stopLoss && pnlPct <= -stopLoss) {
-          exitReason = 'stop_loss';
-        } else if (takeProfit && pnlPct >= takeProfit) {
-          exitReason = 'take_profit';
-        } else if (holdDays > 0 && daysHeld >= holdDays) {
-          exitReason = 'max_hold';
-        } else if (i === allBars.length - 1) {
-          exitReason = 'end';
-        } else if (!this.checkSignal(allBars, i, filters) && daysHeld >= 1) {
-          exitReason = 'signal';
-        }
-
-        if (exitReason) {
-          const exitPrice = bar.close;
-          const pnl = position * (exitPrice - entryPrice);
-          trades.push({
-            entryDate,
-            entryPrice,
-            exitDate: bar.date,
-            exitPrice,
-            pnl,
-            pnlPercent: pnlPct,
-            holdDays: daysHeld,
-            exitReason,
-          });
-          cash += position * exitPrice;
-          position = 0;
-        }
-      } else {
-        if (i < allBars.length - 1 && this.checkSignal(allBars, i, filters)) {
-          const investAmount = cash * sizeRatio;
-          const shares = Math.floor(investAmount / bar.close);
-          if (shares > 0) {
-            position = shares;
-            entryPrice = bar.close;
-            entryDate = bar.date;
-            entryIdx = i;
-            cash -= shares * bar.close;
-          }
-        }
+  private common(query: CommonQuery) {
+    if (!query || typeof query.symbol !== 'string' || !/^[a-zA-Z0-9.^-]{1,24}$/.test(query.symbol))
+      throw new BadRequestException('股票代码格式无效');
+    for (const date of [query.startDate, query.endDate]) {
+      if (
+        typeof date !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !Number.isFinite(Date.parse(date)) ||
+        new Date(date).toISOString().slice(0, 10) !== date
+      ) {
+        throw new BadRequestException('日期格式无效');
       }
     }
-
-    const finalValue = equity.length > 0 ? equity[equity.length - 1].value : initialCapital;
-    const totalReturn = ((finalValue - initialCapital) / initialCapital) * 100;
-    const benchFinal =
-      benchmark.length > 0 ? benchmark[benchmark.length - 1].value : initialCapital;
-    const benchmarkReturn = ((benchFinal - initialCapital) / initialCapital) * 100;
-
-    const dayCount = equity.length;
-    const years = dayCount / 252;
-    const annualizedReturn =
-      years > 0 ? (Math.pow(finalValue / initialCapital, 1 / years) - 1) * 100 : 0;
-
-    let peak = initialCapital;
-    let maxDrawdown = 0;
-    for (const e of equity) {
-      if (e.value > peak) peak = e.value;
-      const dd = ((peak - e.value) / peak) * 100;
-      if (dd > maxDrawdown) maxDrawdown = dd;
+    const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+    if (query.startDate >= query.endDate || query.endDate >= today)
+      throw new BadRequestException(
+        '开始日期须早于结束日期，结束日期最晚为上海时区昨日（仅使用已完成日线）',
+      );
+    const numericFields = new Set([
+      'initialCapital',
+      'feeBps',
+      'slippageBps',
+      'lotSize',
+      'positionSize',
+      'stopLoss',
+      'takeProfit',
+      'holdDays',
+      'pullbackPct',
+      'targetPct',
+      'stopPct',
+      'maxHoldDays',
+      'tShares',
+      'baseShares',
+    ]);
+    for (const [key, value] of Object.entries(query)) {
+      if (numericFields.has(key) && value === null) {
+        throw new BadRequestException(`${key}不能为null，请提供有效数值或省略该参数`);
+      }
     }
-
-    const wins = trades.filter((t) => t.pnl > 0);
-    const losses = trades.filter((t) => t.pnl <= 0);
-    const winRate = trades.length > 0 ? (wins.length / trades.length) * 100 : 0;
-
-    const totalWin = wins.reduce((s, t) => s + t.pnl, 0);
-    const totalLoss = Math.abs(losses.reduce((s, t) => s + t.pnl, 0));
-    const profitFactor = totalLoss > 0 ? totalWin / totalLoss : totalWin > 0 ? Infinity : 0;
-
-    const dailyReturns: number[] = [];
-    for (let i = 1; i < equity.length; i++) {
-      dailyReturns.push((equity[i].value - equity[i - 1].value) / equity[i - 1].value);
-    }
-    const avgDailyReturn =
-      dailyReturns.length > 0 ? dailyReturns.reduce((s, r) => s + r, 0) / dailyReturns.length : 0;
-    const stdDailyReturn =
-      dailyReturns.length > 1
-        ? Math.sqrt(
-            dailyReturns.reduce((s, r) => s + (r - avgDailyReturn) ** 2, 0) /
-              (dailyReturns.length - 1),
-          )
-        : 0;
-    const sharpeRatio = stdDailyReturn > 0 ? (avgDailyReturn / stdDailyReturn) * Math.sqrt(252) : 0;
-
-    const avgHoldDays =
-      trades.length > 0 ? trades.reduce((s, t) => s + t.holdDays, 0) / trades.length : 0;
-    const avgPnlPercent =
-      trades.length > 0 ? trades.reduce((s, t) => s + t.pnlPercent, 0) / trades.length : 0;
-    const maxWin = trades.length > 0 ? Math.max(...trades.map((t) => t.pnlPercent)) : 0;
-    const maxLoss = trades.length > 0 ? Math.min(...trades.map((t) => t.pnlPercent)) : 0;
-
+    const capital = query.initialCapital ?? 100000;
+    const feeBps = query.feeBps ?? 5;
+    const slippageBps = query.slippageBps ?? 5;
+    const lotSize = query.lotSize ?? 1;
+    this.number(capital, '初始资金', 1, 1e12);
+    this.number(feeBps, '每边费用基点', 0, 1000);
+    this.number(slippageBps, '每边滑点基点', 0, 1000);
+    this.number(lotSize, '交易单位', 1, 100000, true);
     return {
+      capital,
+      feeBps,
+      slippageBps,
+      lotSize,
+      fee: feeBps / 10000,
+      slip: slippageBps / 10000,
+    };
+  }
+
+  private validateFilters(filters: BacktestFilter[], required: boolean) {
+    const fields = new Set([...TECHNICAL_FIELDS, 'price', 'changePercent', 'volume', 'amplitude']);
+    if (!Array.isArray(filters) || filters.length > 30 || (required && !filters.length))
+      throw new BadRequestException('策略条件必须为数组，买入至少一项，每组最多30项');
+    for (const f of filters) {
+      if (!f || !fields.has(f.field) || !['gt', 'lt', 'gte', 'lte', 'between'].includes(f.operator))
+        throw new BadRequestException('未知指标或比较操作符');
+      this.number(f.value, '指标阈值', -1e12, 1e12);
+      if (f.operator === 'between') this.number(f.value2, '区间上限', f.value, 1e12);
+    }
+  }
+
+  private checkSignal(bars: DayBar[], index: number, filters: BacktestFilter[]) {
+    if (!filters.length) return false;
+    const window = bars.slice(Math.max(0, index - 299), index + 1);
+    const bar = bars[index];
+    const prev = bars[index - 1]?.close ?? bar.close;
+    const values = {
+      ...computeIndicators(window),
+      price: bar.close,
+      volume: bar.volume,
+      changePercent: (bar.close / prev - 1) * 100,
+      amplitude: ((bar.high - bar.low) / prev) * 100,
+    };
+    return filters.every((f) => {
+      const v = values[f.field];
+      if (v == null || !Number.isFinite(v)) return false;
+      switch (f.operator) {
+        case 'gt':
+          return v > f.value;
+        case 'gte':
+          return v >= f.value;
+        case 'lt':
+          return v < f.value;
+        case 'lte':
+          return v <= f.value;
+        case 'between':
+          return v >= f.value && v <= f.value2!;
+        default:
+          return false;
+      }
+    });
+  }
+
+  private async data(query: CommonQuery, warmup: number) {
+    const warm = new Date(query.startDate);
+    warm.setUTCDate(warm.getUTCDate() - Math.ceil(warmup * 2.2));
+    const { akshare: symbol } = this.stockService.normalizeSymbol(query.symbol);
+    const chart = await this.akShareService.getBacktestChart(
       symbol,
+      warm.toISOString().slice(0, 10),
+      query.endDate,
+    );
+    const unique = new Map<string, DayBar>();
+    for (const q of chart.quotes ?? []) {
+      if (!q.date) throw new BadRequestException('行情存在缺失日期，无法可靠回测');
+      if (q.date > query.endDate) continue;
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(q.date) ||
+        !Number.isFinite(Date.parse(q.date)) ||
+        new Date(q.date).toISOString().slice(0, 10) !== q.date ||
+        ![q.open, q.high, q.low, q.close, q.volume].every(Number.isFinite) ||
+        Math.min(q.open, q.high, q.low, q.close) <= 0 ||
+        q.volume < 0 ||
+        q.high < Math.max(q.open, q.close, q.low) ||
+        q.low > Math.min(q.open, q.close)
+      ) {
+        throw new BadRequestException(`行情存在无效OHLCV：${q.date}，无法可靠回测`);
+      }
+      unique.set(q.date, {
+        date: q.date,
+        open: q.open,
+        high: q.high,
+        low: q.low,
+        close: q.close,
+        volume: q.volume,
+      });
+    }
+    const bars = [...unique.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const start = bars.findIndex((b) => b.date >= query.startDate);
+    if (start < 0 || bars.length - start < 2)
+      throw new BadRequestException('所选区间历史行情不足，至少需要两个交易日');
+    const day = 86400000;
+    if (
+      (Date.parse(bars[start].date) - Date.parse(query.startDate)) / day > 14 ||
+      (Date.parse(query.endDate) - Date.parse(bars[bars.length - 1].date)) / day > 14
+    ) {
+      throw new BadRequestException(
+        `历史行情覆盖不足：实际 ${bars[start].date} 至 ${bars[bars.length - 1].date}，请调整日期或补充数据`,
+      );
+    }
+    if (start < warmup)
+      throw new BadRequestException(
+        `指标预热不足：需要${warmup}根起始日期前K线，实际${start}根，请缩短回测范围或补充历史数据`,
+      );
+    return { bars, start };
+  }
+
+  private close(
+    lot: Lot,
+    bars: DayBar[],
+    index: number,
+    rawPrice: number,
+    reason: Trade['exitReason'],
+    fee: number,
+    slip: number,
+  ): Trade {
+    const exitPrice = rawPrice * (1 - slip);
+    const fees = lot.fee + exitPrice * lot.shares * fee;
+    const pnl = (exitPrice - lot.entryPrice) * lot.shares - fees;
+    return {
+      signalDate: lot.signalDate,
+      entryDate: bars[lot.entryIdx].date,
+      entryPrice: lot.entryPrice,
+      exitDate: bars[index].date,
+      exitPrice,
+      shares: lot.shares,
+      fees,
+      pnl,
+      pnlPercent: (pnl / (lot.entryPrice * lot.shares + lot.fee)) * 100,
+      holdDays: index - lot.entryIdx,
+      exitReason: reason,
+    };
+  }
+
+  private benchmark(
+    bars: DayBar[],
+    start: number,
+    capital: number,
+    fee: number,
+    slip: number,
+    lotSize: number,
+    fixedShares?: number,
+  ) {
+    const price = bars[start].open * (1 + slip);
+    const shares = fixedShares ?? Math.floor(capital / (price * (1 + fee)) / lotSize) * lotSize;
+    const cash = capital - shares * price * (1 + fee);
+    return bars.slice(start).map((b, j) => ({
+      date: b.date,
+      value: cash + shares * b.close * (j === bars.length - start - 1 ? (1 - slip) * (1 - fee) : 1),
+    }));
+  }
+
+  private async result(
+    query: CommonQuery,
+    bars: DayBar[],
+    start: number,
+    trades: Trade[],
+    equity: Point[],
+    benchmark: Point[],
+    totalFees: number,
+    parameters: Record<string, unknown>,
+    execution: string,
+  ): Promise<BacktestResult> {
+    let symbolName = query.symbol;
+    try {
+      const { akshare: symbol } = this.stockService.normalizeSymbol(query.symbol);
+      const quote = await this.akShareService.getQuote(symbol);
+      symbolName = getCnName(symbol, quote?.name || symbol);
+    } catch {
+      /* Name lookup must not affect the simulation. */
+    }
+    let peak = query.initialCapital ?? 100000;
+    const drawdown = equity.map((p) => {
+      peak = Math.max(peak, p.value);
+      return { date: p.date, value: (p.value / peak - 1) * 100 };
+    });
+    const warnings = [
+      '前复权价格下的模拟股数及金额；未独立核算分红、拆股及真实交割价格。',
+      '未模拟涨跌停排队、停牌、成交量约束及市场特定税费；费用与交易单位需按品种自行设置。',
+      '日线模拟不代表实盘可成交；期末按收盘价清仓并扣费。夏普无风险利率假设为0，年化按252交易日。',
+    ];
+    if (trades.length < 30)
+      warnings.push(`仅${trades.length}笔已平仓交易，样本较少，不能据此判断策略稳定有效。`);
+    if (!trades.length)
+      warnings.push('没有完成交易：检查条件是否触发、可用资金与交易单位；最后一日不新开仓。');
+    return {
+      symbol: query.symbol,
       symbolName,
       trades,
-      equity: this.samplePoints(equity, 500),
-      benchmark: this.samplePoints(benchmark, 500),
-      stats: {
-        totalReturn,
-        benchmarkReturn,
-        annualizedReturn,
-        maxDrawdown,
-        sharpeRatio,
-        winRate,
-        profitFactor,
-        totalTrades: trades.length,
-        avgHoldDays,
-        avgPnlPercent,
-        maxWin,
-        maxLoss,
+      equity,
+      benchmark,
+      drawdown,
+      stats: statistics(equity, benchmark, trades, query.initialCapital ?? 100000, totalFees),
+      metadata: {
+        requestedStart: query.startDate,
+        requestedEnd: query.endDate,
+        actualStart: bars[start].date,
+        actualEnd: bars[bars.length - 1].date,
+        warmupBars: start,
+        tradingDays: equity.length,
+        source: '腾讯历史日线（按日期请求；美股最多640根，其他最多2000根）',
+        adjustment: '前复权',
+        generatedAt: new Date().toISOString(),
+        warnings,
+        parameters,
+        execution,
       },
     };
   }
 
-  private samplePoints(
-    arr: { date: string; value: number }[],
-    maxPoints: number,
-  ): { date: string; value: number }[] {
-    if (arr.length <= maxPoints) return arr;
-    const step = arr.length / maxPoints;
-    const result: { date: string; value: number }[] = [];
-    for (let i = 0; i < maxPoints; i++) {
-      result.push(arr[Math.floor(i * step)]);
+  async run(query: BacktestQuery): Promise<BacktestResult> {
+    const c = this.common(query);
+    const {
+      filters,
+      exitFilters = [],
+      positionSize = 100,
+      stopLoss,
+      takeProfit,
+      holdDays = 20,
+    } = query;
+    this.validateFilters(filters, true);
+    this.validateFilters(exitFilters, false);
+    this.number(positionSize, '仓位百分比', 0.01, 100);
+    this.number(holdDays, '最大持仓交易日（0不限制）', 0, 10000, true);
+    if (stopLoss !== undefined) this.number(stopLoss, '止损百分比', 0.001, 99.99);
+    if (takeProfit !== undefined) this.number(takeProfit, '止盈百分比', 0.001, 10000);
+    const warmup = [...filters, ...exitFilters].some((f) => f.field === 'ma250Bias') ? 250 : 120;
+    const { bars, start } = await this.data(query, warmup);
+    let cash = c.capital;
+    let lot: Lot | null = null;
+    let totalFees = 0;
+    let pendingBuy = false;
+    let pendingExit: Trade['exitReason'] | null = null;
+    const equity: Point[] = [];
+    const trades: Trade[] = [];
+    for (let i = start; i < bars.length; i++) {
+      const bar = bars[i];
+      const last = i === bars.length - 1;
+      if (lot && (pendingExit || (holdDays > 0 && i - lot.entryIdx >= holdDays))) {
+        const t = this.close(lot, bars, i, bar.open, pendingExit ?? 'max_hold', c.fee, c.slip);
+        cash += t.exitPrice * lot.shares * (1 - c.fee);
+        totalFees += t.exitPrice * lot.shares * c.fee;
+        trades.push(t);
+        lot = null;
+      } else if (!lot && pendingBuy && !last) {
+        const price = bar.open * (1 + c.slip);
+        const shares =
+          Math.floor((cash * positionSize) / 100 / (price * (1 + c.fee)) / c.lotSize) * c.lotSize;
+        if (shares > 0) {
+          const fee = shares * price * c.fee;
+          lot = { entryIdx: i, entryPrice: price, shares, fee, signalDate: bars[i - 1].date };
+          cash -= shares * price + fee;
+          totalFees += fee;
+        }
+      }
+      pendingBuy = false;
+      pendingExit = null;
+      if (last && lot) {
+        const t = this.close(lot, bars, i, bar.close, 'end', c.fee, c.slip);
+        cash += t.exitPrice * lot.shares * (1 - c.fee);
+        totalFees += t.exitPrice * lot.shares * c.fee;
+        trades.push(t);
+        lot = null;
+      }
+      equity.push({ date: bar.date, value: cash + (lot ? lot.shares * bar.close : 0) });
+      if (!last) {
+        if (lot) {
+          const pct = (bar.close / lot.entryPrice - 1) * 100;
+          if (stopLoss !== undefined && pct <= -stopLoss) pendingExit = 'stop_loss';
+          else if (takeProfit !== undefined && pct >= takeProfit) pendingExit = 'take_profit';
+          else if (this.checkSignal(bars, i, exitFilters)) pendingExit = 'signal';
+        } else pendingBuy = this.checkSignal(bars, i, filters);
+      }
     }
-    if (result[result.length - 1] !== arr[arr.length - 1]) {
-      result.push(arr[arr.length - 1]);
-    }
-    return result;
+    return this.result(
+      query,
+      bars,
+      start,
+      trades,
+      equity,
+      this.benchmark(bars, start, c.capital, c.fee, c.slip, c.lotSize),
+      totalFees,
+      {
+        ...query,
+        exitFilters,
+        initialCapital: c.capital,
+        feeBps: c.feeBps,
+        slippageBps: c.slippageBps,
+        lotSize: c.lotSize,
+        positionSize,
+        holdDays,
+      },
+      '收盘确认入场/独立出场/止盈止损，次一交易日开盘执行；持仓到期于开盘退出，期末收盘清仓。未配置卖出条件不因买入信号消失退出。',
+    );
   }
 
-  // ===================== 做T参数回测 =====================
-
   async runTStrategy(query: TBacktestQuery): Promise<TBacktestResult> {
+    const c = this.common(query);
     const {
-      symbol,
-      startDate,
-      endDate,
       pullbackPct = 2,
       targetPct = 2,
       stopPct = 1.5,
       maxHoldDays = 3,
       requireShrink = true,
       tShares = 2000,
+      baseShares = 2000,
     } = query;
-
-    if (targetPct <= 0 || stopPct <= 0 || pullbackPct <= 0) {
-      throw new BadRequestException('回撤/目标/止损参数必须大于0');
-    }
-    if (targetPct <= stopPct) {
-      throw new BadRequestException('T目标应大于T止损，否则期望收益为负');
-    }
-
-    // 多取 120 天做 MA20 预热
-    const warm = new Date(`${startDate}T00:00:00Z`);
-    warm.setUTCDate(warm.getUTCDate() - 120);
-    const warmStart = warm.toISOString().slice(0, 10);
-
-    const allBars = await this.fetchBars(symbol, warmStart, endDate);
-    if (allBars.length < 25) {
-      throw new BadRequestException(
-        `未找到 ${symbol} 足够的历史行情（仅 ${allBars.length} 根K线）`,
-      );
-    }
-
-    const startIdx = allBars.findIndex((b) => b.date >= startDate);
-    if (startIdx < 0) {
-      throw new BadRequestException('起始日期不在可用历史行情范围内');
-    }
-
-    let symbolName = symbol;
-    try {
-      const { akshare: akSymbol } = this.stockService.normalizeSymbol(symbol);
-      const q = await this.akShareService.getQuote(akSymbol);
-      symbolName = getCnName(akSymbol, q?.name || symbol);
-    } catch {}
-
-    // 均线数组
-    const ma20: (number | null)[] = new Array(allBars.length).fill(null);
-    const volMa5: (number | null)[] = new Array(allBars.length).fill(null);
-    for (let i = 0; i < allBars.length; i++) {
-      if (i >= 19) {
-        let s = 0;
-        for (let j = i - 19; j <= i; j++) s += allBars[j].close;
-        ma20[i] = s / 20;
-      }
-      if (i >= 4) {
-        let s = 0;
-        for (let j = i - 4; j <= i; j++) s += allBars[j].volume;
-        volMa5[i] = s / 5;
-      }
-    }
-
-    const trades: TTrade[] = [];
-    let tLot: { entryIdx: number; entryPrice: number } | null = null;
-    let cumTPct = 0; // 每次 T 的收益率累加（按机动仓口径）
-    const baseEntry = allBars[startIdx].close;
-    const equityCurve: number[] = []; // 底仓净值 + 累计T收益（%口径）
-    let peak = -Infinity;
-    let maxDrawdown = 0;
-    const reasons: Record<string, number> = { t_target: 0, t_stop: 0, t_timeout: 0 };
-
-    for (let i = startIdx; i < allBars.length; i++) {
-      const bar = allBars[i];
-
-      // 先处理卖出（T+1：买入次日才可卖；同日触线保守起见先看止损）
-      if (tLot && i > tLot.entryIdx) {
-        const targetPrice = tLot.entryPrice * (1 + targetPct / 100);
-        const stopPrice = tLot.entryPrice * (1 - stopPct / 100);
-        let exitPrice: number | null = null;
-        let reason: TTrade['exitReason'] | null = null;
-
-        if (bar.low <= stopPrice) {
-          exitPrice = stopPrice;
-          reason = 't_stop';
-        } else if (bar.high >= targetPrice) {
-          exitPrice = targetPrice;
-          reason = 't_target';
-        } else if (i - tLot.entryIdx >= maxHoldDays) {
-          exitPrice = bar.close;
+    this.number(pullbackPct, '低吸回撤百分比', 0.001, 99.99);
+    this.number(targetPct, '目标百分比', 0.001, 10000);
+    this.number(stopPct, '止损百分比', 0.001, 99.99);
+    this.number(maxHoldDays, '最长持仓交易日', 1, 10000, true);
+    this.number(tShares, '机动股数', 1, 1e9, true);
+    this.number(baseShares, '底仓股数', 1, 1e9, true);
+    if (typeof requireShrink !== 'boolean' || tShares % c.lotSize || baseShares % c.lotSize)
+      throw new BadRequestException('缩量开关必须为布尔值，底仓及机动股数必须是交易单位的整数倍');
+    const { bars, start } = await this.data(query, 60);
+    const basePrice = bars[start].open * (1 + c.slip);
+    let totalFees = baseShares * basePrice * c.fee;
+    let cash = c.capital - baseShares * basePrice - totalFees;
+    if (cash < 0) throw new BadRequestException('初始资金不足以建立底仓（含费用与滑点）');
+    let lot: Lot | null = null;
+    let pendingBuy = false;
+    let skippedSignals = 0;
+    const trades: Trade[] = [];
+    const equity: Point[] = [];
+    const reasons: Record<string, number> = { t_target: 0, t_stop: 0, t_timeout: 0, end: 0 };
+    for (let i = start; i < bars.length; i++) {
+      const bar = bars[i];
+      const last = i === bars.length - 1;
+      if (lot && i > lot.entryIdx) {
+        const stop = lot.entryPrice * (1 - stopPct / 100);
+        const target = lot.entryPrice * (1 + targetPct / 100);
+        let raw: number | null = null;
+        let reason: Trade['exitReason'] = 't_stop';
+        if (bar.open <= stop) raw = bar.open;
+        else if (i - lot.entryIdx >= maxHoldDays) {
+          raw = bar.open;
           reason = 't_timeout';
+        } else if (bar.low <= stop) raw = stop;
+        else if (bar.high >= target) {
+          raw = target;
+          reason = 't_target';
         }
-
-        if (exitPrice != null && reason) {
-          const pnlPercent = ((exitPrice - tLot.entryPrice) / tLot.entryPrice) * 100;
-          trades.push({
-            entryDate: allBars[tLot.entryIdx].date,
-            entryPrice: Number(tLot.entryPrice.toFixed(4)),
-            exitDate: bar.date,
-            exitPrice: Number(exitPrice.toFixed(4)),
-            pnl: Number((pnlPercent / 100 * tLot.entryPrice * tShares).toFixed(2)),
-            pnlPercent: Number(pnlPercent.toFixed(2)),
-            holdDays: i - tLot.entryIdx,
-            exitReason: reason,
-          });
-          cumTPct += pnlPercent;
-          reasons[reason] = (reasons[reason] ?? 0) + 1;
-          tLot = null;
+        if (raw !== null) {
+          const t = this.close(lot, bars, i, raw, reason, c.fee, c.slip);
+          cash += t.exitPrice * lot.shares * (1 - c.fee);
+          totalFees += t.exitPrice * lot.shares * c.fee;
+          trades.push(t);
+          reasons[reason]++;
+          lot = null;
         }
       }
-
-      // 低吸条件：收盘跌破 MA20 一定幅度 +（可选）缩量（量 < 0.8 × 5日均量）
-      if (!tLot) {
-        const ma = ma20[i];
-        const vma = volMa5[i];
-        const belowSupport = ma != null && bar.close <= ma * (1 - pullbackPct / 100);
-        const shrunk = !requireShrink || vma == null || bar.volume < vma * 0.8;
-        if (belowSupport && shrunk) {
-          tLot = { entryIdx: i, entryPrice: bar.close };
-        }
+      if (!lot && pendingBuy && !last) {
+        const price = bar.open * (1 + c.slip);
+        const fee = price * tShares * c.fee;
+        if (price * tShares + fee <= cash) {
+          lot = {
+            entryIdx: i,
+            entryPrice: price,
+            shares: tShares,
+            fee,
+            signalDate: bars[i - 1].date,
+          };
+          cash -= price * tShares + fee;
+          totalFees += fee;
+        } else skippedSignals++;
       }
-
-      const basePct = (bar.close / baseEntry) * 100;
-      const totalPct = basePct + cumTPct;
-      equityCurve.push(totalPct);
-      if (totalPct > peak) peak = totalPct;
-      const dd = peak > 0 ? ((peak - totalPct) / peak) * 100 : 0;
-      if (dd > maxDrawdown) maxDrawdown = dd;
+      pendingBuy = false;
+      if (last) {
+        if (lot) {
+          const t = this.close(lot, bars, i, bar.close, 'end', c.fee, c.slip);
+          cash += t.exitPrice * lot.shares * (1 - c.fee);
+          totalFees += t.exitPrice * lot.shares * c.fee;
+          trades.push(t);
+          reasons.end++;
+          lot = null;
+        }
+        const baseExit = bar.close * (1 - c.slip);
+        cash += baseShares * baseExit * (1 - c.fee);
+        totalFees += baseShares * baseExit * c.fee;
+      }
+      equity.push({
+        date: bar.date,
+        value: cash + (last ? 0 : baseShares * bar.close) + (lot ? lot.shares * bar.close : 0),
+      });
+      if (!lot && !last) {
+        const ma = bars.slice(i - 19, i + 1).reduce((s, b) => s + b.close, 0) / 20;
+        const vol = bars.slice(i - 4, i + 1).reduce((s, b) => s + b.volume, 0) / 5;
+        pendingBuy =
+          bar.close <= ma * (1 - pullbackPct / 100) && (!requireShrink || bar.volume < vol * 0.8);
+      }
     }
-
-    const buyHoldReturn = (allBars[allBars.length - 1].close / baseEntry - 1) * 100;
-    const wins = trades.filter((t) => t.pnlPercent > 0);
-    const winRate = trades.length > 0 ? (wins.length / trades.length) * 100 : 0;
-    const avgPnlPercent =
-      trades.length > 0
-        ? trades.reduce((s, t) => s + t.pnlPercent, 0) / trades.length
-        : 0;
-    const totalProfit = trades.reduce((s, t) => s + t.pnl, 0);
-
-    return {
-      symbol,
-      symbolName,
+    const result = await this.result(
+      query,
+      bars,
+      start,
       trades,
+      equity,
+      this.benchmark(bars, start, c.capital, c.fee, c.slip, c.lotSize, baseShares),
+      totalFees,
+      {
+        ...query,
+        initialCapital: c.capital,
+        feeBps: c.feeBps,
+        slippageBps: c.slippageBps,
+        lotSize: c.lotSize,
+        pullbackPct,
+        targetPct,
+        stopPct,
+        maxHoldDays,
+        requireShrink,
+        tShares,
+        baseShares,
+      },
+      '底仓+跨日低吸：收盘确认，次日开盘买入；机动仓至少次日可卖；盘中双触发先止损，跳空止损按开盘价；到期在开盘退出，期末全部清仓。基准为相同底仓+闲置现金，不做T。',
+    );
+    if (skippedSignals)
+      result.metadata.warnings.push(`${skippedSignals}个买入信号因可用现金不足跳过。`);
+    return {
+      ...result,
       stats: {
+        ...result.stats,
         tCount: trades.length,
-        winRate,
-        avgPnlPercent,
-        totalProfit,
-        cumTPct,
-        buyHoldReturn,
-        maxDrawdown,
+        totalProfit: trades.reduce((s, t) => s + t.pnl, 0),
+        cumTPct: trades.reduce((s, t) => s + t.pnlPercent, 0),
+        buyHoldReturn: result.stats.benchmarkReturn,
         reasons,
         tShares,
+        baseShares,
+        skippedSignals,
       },
     };
   }
-}
-
-export interface TBacktestQuery {
-  symbol: string;
-  startDate: string;
-  endDate: string;
-  /** 低吸：收盘低于 MA20 的幅度%（默认2） */
-  pullbackPct?: number;
-  /** T目标%（默认2） */
-  targetPct?: number;
-  /** T止损%（默认1.5） */
-  stopPct?: number;
-  /** T 最长持有天数（默认3） */
-  maxHoldDays?: number;
-  /** 是否要求缩量（量<0.8×5日均量，默认true） */
-  requireShrink?: boolean;
-  /** 每笔T股数（用于计算盈亏额，默认2000） */
-  tShares?: number;
-}
-
-export interface TTrade {
-  entryDate: string;
-  entryPrice: number;
-  exitDate: string;
-  exitPrice: number;
-  pnl: number;
-  pnlPercent: number;
-  holdDays: number;
-  exitReason: 't_target' | 't_stop' | 't_timeout';
-}
-
-export interface TBacktestResult {
-  symbol: string;
-  symbolName: string;
-  trades: TTrade[];
-  stats: {
-    tCount: number;
-    winRate: number;
-    avgPnlPercent: number;
-    totalProfit: number;
-    cumTPct: number;
-    buyHoldReturn: number;
-    maxDrawdown: number;
-    reasons: Record<string, number>;
-    tShares: number;
-  };
 }

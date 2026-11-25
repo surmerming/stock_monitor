@@ -942,6 +942,7 @@ export class AkShareService {
     symbol: string,
     market: 'a_share' | 'hk' | 'us',
     period: string,
+    range?: { start: string; end: string },
   ): Promise<ChartQuote[] | null> {
     const endpoint = market === 'hk' ? 'hkfqkline' : market === 'us' ? 'usfqkline' : 'fqkline';
     const klinePeriod = period === 'weekly' ? 'week' : period === 'monthly' ? 'month' : 'day';
@@ -951,7 +952,7 @@ export class AkShareService {
 
     for (const candidate of candidates) {
       const variable = `kline_${period}qfq`;
-      const url = `https://web.ifzq.gtimg.cn/appstock/app/${endpoint}/get?_var=${variable}&param=${candidate},${klinePeriod},,,320,qfq`;
+      const url = `https://web.ifzq.gtimg.cn/appstock/app/${endpoint}/get?_var=${variable}&param=${candidate},${klinePeriod},${range?.start ?? ''},${range?.end ?? ''},${range ? (market === 'us' ? 640 : 2000) : 320},qfq`;
 
       try {
         const response = await axios.get(url, { timeout: 15000 });
@@ -963,7 +964,9 @@ export class AkShareService {
         if (!node || typeof node !== 'object') continue;
 
         // qfq 响应的键名为 qfqday/qfqweek/qfqmonth，未复权为 day/week/month
-        const days: unknown[] = node[`qfq${klinePeriod}`] ?? node[klinePeriod] ?? [];
+        const days: unknown[] = range
+          ? node[`qfq${klinePeriod}`] ?? []
+          : node[`qfq${klinePeriod}`] ?? node[klinePeriod] ?? [];
         if (!Array.isArray(days) || days.length < 2) continue;
 
         const quotes = days
@@ -973,15 +976,16 @@ export class AkShareService {
             close: this.safeFloat(day?.[2], Number.NaN),
             high: this.safeFloat(day?.[3], Number.NaN),
             low: this.safeFloat(day?.[4], Number.NaN),
-            volume: this.safeInt(day?.[5], 0),
+            volume: this.safeInt(day?.[5], range ? Number.NaN : 0),
           }))
           .filter(
             (day: ChartQuote) =>
-              day.date &&
-              Number.isFinite(day.open) &&
-              Number.isFinite(day.close) &&
-              Number.isFinite(day.high) &&
-              Number.isFinite(day.low),
+              !!range || // 回测保留异常记录，由引擎明确拒绝，不能悄悄删去交易日。
+              (day.date &&
+                Number.isFinite(day.open) &&
+                Number.isFinite(day.close) &&
+                Number.isFinite(day.high) &&
+                Number.isFinite(day.low)),
           );
         if (quotes.length) return quotes;
       } catch (e: any) {
@@ -1874,6 +1878,21 @@ export class AkShareService {
 
     this.logger.log(`Market stock list [${market}]: fetched ${quotes.length}/${total} symbols`);
     return quotes;
+  }
+
+  /** 回测专用：日期范围不与最近行情图表接口混用。只使用同一前复权来源。 */
+  async getBacktestChart(symbol: string, start: string, end: string): Promise<ChartResult> {
+    const normalized = this.normalizeSymbol(symbol);
+    if (!['a_share', 'hk', 'us'].includes(normalized.market)) {
+      throw new Error('回测仅支持A股、港股及美股行情');
+    }
+    const quotes = await this.fetchChartFromTencent(
+      `${normalized.prefix}${normalized.code}`,
+      normalized.market as 'a_share' | 'hk' | 'us',
+      'daily',
+      { start, end },
+    );
+    return { symbol, quotes: quotes ?? [] };
   }
 
   async getChart(

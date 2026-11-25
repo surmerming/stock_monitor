@@ -7,7 +7,7 @@ export interface BacktestScreenerFilter {
 
 export const BACKTEST_PRESET_STRATEGIES = [
   {
-    name: 'MACD金叉买入',
+    name: 'MACD近期金叉买入',
     filters: [
       { field: 'macdGoldenCross', operator: 'gte' as const, value: 1 },
       { field: 'volMa5Ratio', operator: 'gte' as const, value: 1.2 },
@@ -28,7 +28,7 @@ export const BACKTEST_PRESET_STRATEGIES = [
     ],
   },
   {
-    name: '均线多头排列',
+    name: '价格站上三条均线',
     filters: [
       { field: 'ma5Bias', operator: 'gte' as const, value: 0 },
       { field: 'ma10Bias', operator: 'gte' as const, value: 0 },
@@ -36,7 +36,7 @@ export const BACKTEST_PRESET_STRATEGIES = [
     ],
   },
   {
-    name: '放量突破',
+    name: '放量上涨',
     filters: [
       { field: 'changePercent', operator: 'gte' as const, value: 2 },
       { field: 'volMa5Ratio', operator: 'gte' as const, value: 2 },
@@ -45,9 +45,9 @@ export const BACKTEST_PRESET_STRATEGIES = [
 ];
 
 export const BACKTEST_INDICATOR_OPTIONS = [
-  { key: 'macdGoldenCross', label: 'MACD金叉' },
-  { key: 'macdDeathCross', label: 'MACD死叉' },
-  { key: 'kdjGoldenCross', label: 'KDJ金叉' },
+  { key: 'macdGoldenCross', label: 'MACD近3日金叉' },
+  { key: 'macdDeathCross', label: 'MACD近3日死叉' },
+  { key: 'kdjGoldenCross', label: 'KDJ近3日金叉' },
   { key: 'kdjK', label: 'KDJ-K值' },
   { key: 'kdjJ', label: 'KDJ-J值' },
   { key: 'bollPosition', label: '布林位置' },
@@ -70,7 +70,7 @@ export const BACKTEST_OPERATORS: { key: BacktestScreenerFilter['operator']; labe
 ];
 
 export const EXIT_LABELS: Record<string, string> = {
-  signal: '信号消失',
+  signal: '卖出条件触发',
   stop_loss: '止损',
   take_profit: '止盈',
   max_hold: '持仓到期',

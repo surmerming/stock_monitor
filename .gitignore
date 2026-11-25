@@ -15,4 +15,5 @@ frontend/.env
 comment_attachments
 daily_review
 outputs
-docs
+docs/*
+!docs/backtest-requirements.md

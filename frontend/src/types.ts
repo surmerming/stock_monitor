@@ -174,10 +174,13 @@ export interface MoneyFlowDetail {
 // =================== Backtest ===================
 
 export interface BacktestTrade {
+  signalDate: string;
   entryDate: string;
   entryPrice: number;
   exitDate: string;
   exitPrice: number;
+  shares: number;
+  fees: number;
   pnl: number;
   pnlPercent: number;
   holdDays: number;
@@ -191,47 +194,56 @@ export interface BacktestTrade {
     | 't_stop'
     | 't_timeout';
 }
-
 export interface BacktestStats {
   totalReturn: number;
   benchmarkReturn: number;
-  annualizedReturn: number;
+  excessReturn: number;
+  annualizedReturn: number | null;
   maxDrawdown: number;
   sharpeRatio: number;
   winRate: number;
-  profitFactor: number;
+  profitFactor: number | null;
+  payoffRatio: number | null;
+  totalFees: number;
   totalTrades: number;
   avgHoldDays: number;
   avgPnlPercent: number;
   maxWin: number;
   maxLoss: number;
 }
-
 export interface BacktestResult {
   symbol: string;
   symbolName: string;
   trades: BacktestTrade[];
   equity: { date: string; value: number }[];
   benchmark: { date: string; value: number }[];
+  drawdown: { date: string; value: number }[];
+  metadata: {
+    requestedStart: string;
+    requestedEnd: string;
+    actualStart: string;
+    actualEnd: string;
+    warmupBars: number;
+    tradingDays: number;
+    source: string;
+    adjustment: string;
+    generatedAt: string;
+    execution: string;
+    warnings: string[];
+    parameters: Record<string, unknown>;
+  };
   stats: BacktestStats;
 }
-
-// =================== 做T参数回测 ===================
-
-export interface TBacktestResult {
-  symbol: string;
-  symbolName: string;
-  trades: BacktestTrade[];
-  stats: {
+export interface TBacktestResult extends BacktestResult {
+  stats: BacktestStats & {
     tCount: number;
-    winRate: number;
-    avgPnlPercent: number;
     totalProfit: number;
     cumTPct: number;
     buyHoldReturn: number;
-    maxDrawdown: number;
     reasons: Record<string, number>;
     tShares: number;
+    baseShares: number;
+    skippedSignals: number;
   };
 }
 

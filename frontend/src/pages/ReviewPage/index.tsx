@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type {
   WatchlistReviewItem,
   StockReviewDetail,
@@ -17,7 +18,13 @@ import './style.less';
 type TabKey = 'overview' | 'stocks' | 'journal' | 'calendar';
 
 export default function ReviewPage() {
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const activeTab: TabKey =
+    requestedTab === 'stocks' || requestedTab === 'journal' || requestedTab === 'calendar'
+      ? requestedTab
+      : 'overview';
+  const setActiveTab = (tab: TabKey) => setSearchParams({ tab });
   const [reviewItems, setReviewItems] = useState<WatchlistReviewItem[]>([]);
   const [marketData, setMarketData] = useState<{
     sentiment: SentimentResult | null;

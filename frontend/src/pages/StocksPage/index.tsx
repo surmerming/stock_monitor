@@ -1,3 +1,4 @@
+import ResearchPool from '../../components/InvestmentCase/ResearchPool';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import StockCard from '../../components/StockCard';
@@ -11,7 +12,7 @@ import './style.less';
 type ViewMode = 'card' | 'table';
 
 export default function StocksPage() {
-  const { symbols, loaded, removeSymbol: removeFromDB } = useWatchlist();
+  const { symbols, loaded, error: watchlistError, removeSymbol: removeFromDB } = useWatchlist();
   const { quotes: allQuotes, connected, lastUpdate } = useQuoteSSE();
   const navigate = useNavigate();
   const [viewMode, setViewMode] = useState<ViewMode>(
@@ -75,6 +76,8 @@ export default function StocksPage() {
 
   return (
     <div className="stocks-page">
+      <ResearchPool symbols={symbols} watchlistError={watchlistError} />
+      <h2 style={{ fontSize: 18, marginBottom: 20 }}>行情监控</h2>
       {symbols.length === 0 ? (
         <div className="stocks-page__empty">
           <div className="stocks-page__empty-icon">📈</div>
