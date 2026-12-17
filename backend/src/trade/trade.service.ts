@@ -1,6 +1,6 @@
 import { InvestmentCase } from '../investment-case/investment-case.entity';
 import { facts } from '../portfolio/portfolio.math';
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Trade } from './trade.entity';
@@ -149,24 +149,34 @@ export class TradeService {
     return query.orderBy('trade.tradeTime', 'DESC').getMany();
   }
 
+  private async applyHkdRate(trade: Trade, manualRate: number | null | undefined) {
+    if (detectMarket(trade.symbol) !== 'HK_CONNECT') {
+      trade.hkdToCnyRate = null;
+      trade.hkdRateSource = null;
+      return null;
+    }
+    if (manualRate != null) {
+      if (typeof manualRate !== 'number' || !Number.isFinite(manualRate) || manualRate < 0.00001 || manualRate > 999.99999) {
+        throw new BadRequestException('交割单汇率须为有效正数');
+      }
+      trade.hkdToCnyRate = Number(manualRate.toFixed(5));
+      trade.hkdRateSource = 'statement';
+    } else if (!trade.hkdToCnyRate) {
+      trade.hkdToCnyRate = await fetchHkdToCny().catch(() => getHkdToCnySync());
+      trade.hkdRateSource = 'estimate';
+    }
+    return Number(trade.hkdToCnyRate);
+  }
+
   async create(userId: number, data: Partial<Trade>): Promise<Trade> {
     const trade = this.repo.create({
       ...data,
       userId,
     });
-    // 汇率：港股通按当日汇率折算（HKD × rate → CNY）
+    trade.hkdToCnyRate = null;
+    trade.hkdRateSource = null;
     const market = detectMarket(trade.symbol);
-    let hkdRate = Number(data.hkdToCnyRate) || null;
-    if (market === 'HK_CONNECT') {
-      if (!hkdRate) {
-        try {
-          hkdRate = await fetchHkdToCny();
-        } catch {
-          hkdRate = getHkdToCnySync();
-        }
-      }
-      trade.hkdToCnyRate = hkdRate;
-    }
+    const hkdRate = await this.applyHkdRate(trade, data.hkdToCnyRate);
     // 自动计算手续费（A股本身人民币；港股通先算港币 fee 再 × rate 存人民币）
     try {
       const feeHkdOrCny = calcFee(
@@ -214,17 +224,8 @@ export class TradeService {
       'stopLoss',
     ] as const;
     for (const field of fields) if (data[field] !== undefined) (trade as any)[field] = data[field];
-    // 港股通汇率：如果之前没存过（历史老数据），自动补今天的
     const market = detectMarket(trade.symbol);
-    let hkdRate = trade.hkdToCnyRate ? Number(trade.hkdToCnyRate) : null;
-    if (market === 'HK_CONNECT' && !hkdRate) {
-      try {
-        hkdRate = await fetchHkdToCny();
-      } catch {
-        hkdRate = getHkdToCnySync();
-      }
-      trade.hkdToCnyRate = hkdRate;
-    }
+    const hkdRate = await this.applyHkdRate(trade, data.hkdToCnyRate);
     // 自动重算手续费
     try {
       const feeHkdOrCny = calcFee(
@@ -540,10 +541,12 @@ export class TradeService {
     for (const [symbol, { trades: symbolTrades, stockName }] of groupedTrades) {
       // 港股通 price 是 HKD，成本/平均成本换算成人民币；非港股通 rate 恒为 1。
       const isHk = detectMarket(symbol) === 'HK_CONNECT';
-      const buys: { priceCny: number; priceHkd: number; remaining: number }[] = [];
       let totalRemaining = 0;
-      let totalCostCny = 0;
-      let totalCostHkd = 0;
+      // 摊薄成本法：累计净买入金额 = 累计买入 − 累计卖出。只要未清仓，
+      // 卖出的盈亏都沉淀进剩余持仓成本（卖亏→剩余成本升高，卖盈→剩余成本降低）；
+      // 一旦持仓归零（清仓，含超卖），累计盈亏已全部实现，重置累计成本。
+      let netCostCny = 0;
+      let netCostHkd = 0;
       let latestRate: number | null = null;
 
       for (const t of symbolTrades) {
@@ -553,27 +556,26 @@ export class TradeService {
         if (isHk) latestRate = rate;
         const priceCny = price * rate;
         if (t.direction === 'BUY') {
-          buys.push({ priceCny, priceHkd: price, remaining: qty });
           totalRemaining += qty;
-          totalCostCny += priceCny * qty;
-          totalCostHkd += price * qty;
+          netCostCny += priceCny * qty;
+          netCostHkd += price * qty;
         } else if (t.direction === 'SELL') {
-          let sellQty = qty;
-          while (sellQty > 0 && buys.length > 0) {
-            const head = buys[0];
-            const matched = Math.min(sellQty, head.remaining);
-            totalCostCny -= head.priceCny * matched;
-            totalCostHkd -= head.priceHkd * matched;
-            head.remaining -= matched;
-            sellQty -= matched;
-            if (head.remaining === 0) buys.shift();
-          }
           totalRemaining -= qty;
+          netCostCny -= priceCny * qty;
+          netCostHkd -= price * qty;
+          if (totalRemaining <= 0) {
+            // 清仓：累计重置，下一次买入重新起算
+            totalRemaining = 0;
+            netCostCny = 0;
+            netCostHkd = 0;
+          }
         }
       }
 
       if (totalRemaining <= 0) continue;
 
+      const totalCostCny = netCostCny;
+      const totalCostHkd = netCostHkd;
       const avgCostHkd = totalCostHkd / totalRemaining;
       const avgCostCny = totalCostCny / totalRemaining;
       result.push({

@@ -61,6 +61,9 @@ export class Trade {
   @Column('decimal', { precision: 8, scale: 5, nullable: true })
   hkdToCnyRate: number | null;
 
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  hkdRateSource: 'statement' | 'estimate' | null;
+
   @Column({ type: 'json', nullable: true })
   decisionSnapshot: DecisionSnapshot | null;
 

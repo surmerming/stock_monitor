@@ -1,6 +1,14 @@
 import { BadRequestException } from '@nestjs/common';
 import { CASE_FIELDS } from './investment-case.entity';
-import { ResearchEvent, SCENARIOS, ValuationPlan, ValuationScenario } from './research.types';
+import {
+  ResearchEvent,
+  SCENARIOS,
+  ValuationPlan,
+  ValuationScenario,
+  METRIC_STAGES,
+  METRIC_PERIODS,
+  OperatingMetric,
+} from './research.types';
 export function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new BadRequestException('内容格式无效');
@@ -119,4 +127,35 @@ export function validateEvent(body: unknown) {
   )
     throw new BadRequestException('完成评估须填写事实、影响判断并选择影响方向');
   return { version: versionField(input.version), event };
+}
+
+export function validateOperatingMetric(body: unknown) {
+  const input = record(body);
+  const row = record(input.metric);
+  const sourceUrl = textField(row.sourceUrl, '披露链接', 2000, true);
+  try {
+    const url = new URL(sourceUrl);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password)
+      throw new Error();
+  } catch {
+    throw new BadRequestException('请填写有效的 HTTP/HTTPS 披露链接');
+  }
+
+  const stage = METRIC_STAGES.find((stage) => stage === row.stage);
+  const period = METRIC_PERIODS.find((period) => period === row.period);
+  if (!stage || !period) throw new BadRequestException('经营指标阶段或期间无效');
+  if (typeof row.value !== 'number' || !Number.isFinite(row.value) || Math.abs(row.value) > 1e15) {
+    throw new BadRequestException('指标数值无效');
+  }
+
+  const metric: OperatingMetric = {
+    name: textField(row.name, '指标名称', 80, true),
+    stage,
+    period,
+    end: dateField(row.end, '截止日'),
+    value: row.value,
+    unit: textField(row.unit, '单位', 24, true),
+    sourceUrl,
+  };
+  return { version: versionField(input.version), metric };
 }

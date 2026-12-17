@@ -41,6 +41,7 @@ export class DailyReview {
     originalFileName?: string;
     /** 次日交易计划（结构化），供下一份复盘自动对账 */
     plan?: Record<string, any> | null;
+    marketSnapshot?: Record<string, unknown> | null;
   } | null;
 
   @CreateDateColumn()

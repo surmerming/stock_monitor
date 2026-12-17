@@ -161,7 +161,7 @@ export default function InvestmentCaseCard({
         </>
       ) : (
         <div className="investment-case__empty">
-          先写下为什么关注它、什么能验证判断，以及什么情况需要改变决定。保存的判断卡会出现在研究池中。
+          先写下为什么关注它、什么能验证判断，以及什么情况需要改变决定。保存后可在研究池跟踪判断，并记录公司披露的经营指标。
         </div>
       )}
       {!editing && !loading && !error && item && (

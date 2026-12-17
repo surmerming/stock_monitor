@@ -23,6 +23,7 @@ export interface StockQuote {
     turnover: number | null;
     turnover_rate: number | null;
     volume_ratio: number | null;
+    provider_volume_ratio?: number;
     roe: number | null;
     gross_margin: number | null;
     net_margin: number | null;

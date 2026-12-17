@@ -2,8 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getMarketSessions = getMarketSessions;
 exports.getPollingInterval = getPollingInterval;
-function getNowInTimezone(tz) {
-    const now = new Date();
+function getNowInTimezone(tz, now) {
     const parts = new Intl.DateTimeFormat('en-US', {
         timeZone: tz,
         year: 'numeric',
@@ -34,9 +33,9 @@ function inSession(hour, minute, sessions) {
     const t = hour * 60 + minute;
     return sessions.some(([sh, sm, eh, em]) => t >= sh * 60 + sm && t < eh * 60 + em);
 }
-function getMarketSessions() {
-    const beijing = getNowInTimezone('Asia/Shanghai');
-    const newYork = getNowInTimezone('America/New_York');
+function getMarketSessions(now = new Date()) {
+    const beijing = getNowInTimezone('Asia/Shanghai', now);
+    const newYork = getNowInTimezone('America/New_York', now);
     return [
         {
             market: 'A股',

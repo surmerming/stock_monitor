@@ -1,3 +1,5 @@
+import { IntradayVolumeCard } from '../../components/TechnicalSnapshot';
+import Disclosures from './Disclosures';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { StockReviewDetail } from '../../types';
 import { formatVolume, formatTurnover, formatMarketCap } from '../../utils/format';
@@ -286,7 +288,7 @@ export default function StockReviewPanel({ symbol, detail, loading, onClose }: P
               <span className="rv-detail__quote-val">{formatTurnover(q.turnover)}</span>
             </div>
             <div className="rv-detail__quote-item">
-              <span className="rv-detail__quote-label">量比</span>
+              <span className="rv-detail__quote-label">东财量比</span>
               <span className="rv-detail__quote-val">{q.volumeRatio?.toFixed(2) ?? '—'}</span>
             </div>
             <div className="rv-detail__quote-item">
@@ -303,18 +305,22 @@ export default function StockReviewPanel({ symbol, detail, loading, onClose }: P
               <span className="rv-detail__quote-label">PE</span>
               <span className="rv-detail__quote-val">{q.pe?.toFixed(2) ?? '—'}</span>
             </div>
+            <div className="rv-detail__quote-item">
+              <span className="rv-detail__quote-label">收盘较前 5 日均量</span>
+              <span className="rv-detail__quote-val">{q.volMa5Ratio?.toFixed(2) ?? '—'}</span>
+            </div>
           </div>
 
           {/* Technical Indicators */}
           <div className="rv-detail__technicals">
-            <h4 className="rv-detail__sub-title">技术指标</h4>
+            <h4 className="rv-detail__sub-title">日线技术指标 {detail.technicalDate ?? '暂无收盘数据'}</h4>
             <div className="rv-detail__tech-grid">
               <div className="rv-detail__tech-card">
                 <div className="rv-detail__tech-name">均线排列</div>
                 <div
                   className={`rv-detail__tech-val rv-detail__tech-val--${detail.maStatus.alignment}`}
                 >
-                  {detail.maStatus.alignment === 'bullish'
+                  {detail.maStatus.ma20 == null ? '—' : detail.maStatus.alignment === 'bullish'
                     ? '多头排列'
                     : detail.maStatus.alignment === 'bearish'
                       ? '空头排列'
@@ -322,7 +328,8 @@ export default function StockReviewPanel({ symbol, detail, loading, onClose }: P
                 </div>
                 <div className="rv-detail__tech-detail">
                   MA5: {detail.maStatus.ma5 ?? '—'} | MA10: {detail.maStatus.ma10 ?? '—'} | MA20:{' '}
-                  {detail.maStatus.ma20 ?? '—'}
+                  {detail.maStatus.ma20 ?? '—'} | MA60 {detail.maStatus.ma60 ?? '—'}
+                  <br />距 MA20 {detail.maStatus.distanceToMa20?.toFixed(2) ?? '—'}%
                 </div>
               </div>
               <div className="rv-detail__tech-card">
@@ -330,11 +337,11 @@ export default function StockReviewPanel({ symbol, detail, loading, onClose }: P
                 <div
                   className={`rv-detail__tech-val ${detail.technicals.macd.signal === '金叉' || detail.technicals.macd.signal === '多头' ? 'rv-detail__tech-val--bullish' : detail.technicals.macd.signal === '死叉' || detail.technicals.macd.signal === '空头' ? 'rv-detail__tech-val--bearish' : ''}`}
                 >
-                  {detail.technicals.macd.signal}
+                  {detail.technicals.macd.dif == null ? '—' : detail.technicals.macd.signal}
                 </div>
                 <div className="rv-detail__tech-detail">
                   DIF: {detail.technicals.macd.dif?.toFixed(2) ?? '—'} | DEA:{' '}
-                  {detail.technicals.macd.dea?.toFixed(2) ?? '—'}
+                  {detail.technicals.macd.dea?.toFixed(2) ?? '—'} | 柱值 {detail.technicals.macd.hist?.toFixed(2) ?? '—'}
                 </div>
               </div>
               <div className="rv-detail__tech-card">
@@ -414,6 +421,10 @@ export default function StockReviewPanel({ symbol, detail, loading, onClose }: P
             <h4 className="rv-detail__sub-title">K线走势 (近120日)</h4>
             <MiniChart bars={detail.chartBars} />
           </div>
+
+          <IntradayVolumeCard key={symbol} symbol={symbol} market={detail.market} />
+
+          <Disclosures key={symbol} symbol={symbol} />
 
           {/* Money Flow Timeline */}
           <FlowTimeline timeline={detail.moneyFlow} />

@@ -25,10 +25,10 @@ export function getHkdToCnySync(): number {
  */
 export async function fetchHkdToCny(): Promise<number> {
   const urls = [
-    // exchangerate.host —— 免 key
-    'https://api.exchangerate.host/convert?from=HKD&to=CNY',
-    // frankfurter.app —— 欧盟央行数据
+    // frankfurter.app —— 欧盟央行数据，免 key，当前可用
     'https://api.frankfurter.app/latest?from=HKD&to=CNY',
+    // exchangerate.host —— 免 key（部分地区可能要求 access key，失败自动回退下一个）
+    'https://api.exchangerate.host/convert?from=HKD&to=CNY',
   ];
 
   for (const url of urls) {

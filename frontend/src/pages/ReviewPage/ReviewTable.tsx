@@ -25,8 +25,8 @@ const COLUMNS: { key: SortKey; label: string; compact?: boolean }[] = [
   { key: 'amplitude', label: '振幅' },
   { key: 'volume', label: '成交量' },
   { key: 'turnover', label: '成交额' },
-  { key: 'volumeRatio', label: '量比' },
-  { key: 'volMa5Ratio', label: '5日量比' },
+  { key: 'volumeRatio', label: '东财量比' },
+  { key: 'volMa5Ratio', label: '较前5日均量' },
   { key: 'turnoverRate', label: '换手率' },
   { key: 'netFlow', label: '净流入' },
   { key: 'score', label: '评分' },
@@ -83,7 +83,7 @@ export default function ReviewTable({ items, loading, onSelect, compact }: Props
   }
 
   const visibleCols = compact
-    ? COLUMNS.filter((c) => ['changePercent', 'volumeRatio', 'netFlow', 'score'].includes(c.key))
+    ? COLUMNS.filter((c) => ['changePercent', 'volMa5Ratio', 'netFlow', 'score'].includes(c.key))
     : COLUMNS;
 
   return (
@@ -178,11 +178,11 @@ export default function ReviewTable({ items, loading, onSelect, compact }: Props
                     </td>
                   );
                 })}
-                <td className="rv-table__td">
+                <td className="rv-table__td" title={item.technicalDate ?? '收盘数据未获取'}>
                   <span
                     className={`rv-tag ${item.maStatus.alignment === 'bullish' ? 'rv-tag--bull' : item.maStatus.alignment === 'bearish' ? 'rv-tag--bear' : 'rv-tag--neutral'}`}
                   >
-                    {item.maStatus.alignment === 'bullish'
+                    {item.maStatus.ma20 == null ? '—' : item.maStatus.alignment === 'bullish'
                       ? '多头'
                       : item.maStatus.alignment === 'bearish'
                         ? '空头'
@@ -193,7 +193,7 @@ export default function ReviewTable({ items, loading, onSelect, compact }: Props
                   <span
                     className={`rv-tag ${item.technicals.macd.signal === '金叉' || item.technicals.macd.signal === '多头' ? 'rv-tag--bull' : item.technicals.macd.signal === '死叉' || item.technicals.macd.signal === '空头' ? 'rv-tag--bear' : 'rv-tag--neutral'}`}
                   >
-                    {item.technicals.macd.signal}
+                    {item.technicals.macd.dif == null ? '—' : item.technicals.macd.signal}
                   </span>
                 </td>
                 <td className="rv-table__td">

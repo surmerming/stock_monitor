@@ -3,7 +3,8 @@ import { WatchlistService } from '../watchlist/watchlist.service';
 import { StockService } from '../stock/stock.service';
 import { MoneyFlowService } from '../moneyflow/moneyflow.service';
 import { PatternService, PatternSignal, SupportResistance } from '../pattern/pattern.service';
-import { SentimentService } from '../sentiment/sentiment.service';
+import { MarketCloseService, daysBefore, marketDate } from './market-close.service';
+import { getMarketSessions } from '../quote-engine/market-hours';
 import { SectorService } from '../sector/sector.service';
 import { DetailService } from '../detail/detail.service';
 import { AkShareService, ChartQuote } from '../akshare/akshare.service';
@@ -15,6 +16,7 @@ export interface MaStatus {
   ma10: number | null;
   ma20: number | null;
   ma60: number | null;
+  distanceToMa20: number | null;
   alignment: 'bullish' | 'bearish' | 'mixed';
 }
 
@@ -62,6 +64,7 @@ export interface WatchlistReviewItem {
   volMa5Ratio: number | null;
   netFlow: number;
   largeNetFlow: number;
+  technicalDate: string | null;
   maStatus: MaStatus;
   technicals: TechnicalSignals;
   patterns: PatternSignal[];
@@ -93,9 +96,11 @@ export interface StockReviewDetail {
     turnover: number;
     turnoverRate: number | null;
     volumeRatio: number | null;
+    volMa5Ratio: number | null;
     marketCap: number | null;
     pe: number | null;
   };
+  technicalDate: string | null;
   maStatus: MaStatus;
   technicals: TechnicalSignals;
   patterns: PatternSignal[];
@@ -148,7 +153,7 @@ export class ReviewService {
     private readonly stockService: StockService,
     private readonly moneyFlowService: MoneyFlowService,
     private readonly patternService: PatternService,
-    private readonly sentimentService: SentimentService,
+    private readonly marketClose: MarketCloseService,
     private readonly sectorService: SectorService,
     private readonly detailService: DetailService,
     private readonly akShareService: AkShareService,
@@ -219,16 +224,7 @@ export class ReviewService {
       const change = raw.change;
       const changePct = raw.change_percent;
 
-      const bars: OHLCV[] = (chart?.quotes ?? [])
-        .filter((q: ChartQuote) => q.close != null && q.volume != null)
-        .map((q: ChartQuote) => ({
-          open: q.open ?? q.close,
-          high: q.high ?? q.close,
-          low: q.low ?? q.close,
-          close: q.close,
-          volume: q.volume ?? 0,
-        }));
-
+      const { bars, indicators, date: technicalDate } = this.technicalSnapshot(chart?.quotes ?? [], market);
       const chartBars = (chart?.quotes ?? [])
         .filter((q: ChartQuote) => q.close != null)
         .slice(-120)
@@ -241,8 +237,7 @@ export class ReviewService {
           volume: q.volume ?? 0,
         }));
 
-      const indicators = computeIndicators(bars);
-      const maStatus = this.buildMaStatus(bars, indicators);
+      const maStatus = this.buildMaStatus(bars);
       const technicals = this.buildTechnicalSignals(indicators);
       const anomalies = this.detectAnomalies(bars, indicators);
       const score = this.computeScore(indicators, anomalies, pattern?.patterns ?? [], flow);
@@ -266,10 +261,12 @@ export class ReviewService {
           volume: raw.volume,
           turnover: raw.turnover ?? 0,
           turnoverRate: raw.turnover_rate ?? null,
-          volumeRatio: raw.volume_ratio ?? null,
+          volumeRatio: market === 'A股' ? raw.provider_volume_ratio ?? null : null,
+          volMa5Ratio: indicators.volMa5Ratio as number | null,
           marketCap: raw.market_cap ?? null,
           pe: raw.pe_ratio ?? null,
         },
+        technicalDate,
         maStatus,
         technicals,
         patterns: pattern?.patterns ?? [],
@@ -296,49 +293,96 @@ export class ReviewService {
     }
   }
 
+  private async getReviewIndices(now: Date) {
+    const mainland = [['sh000001', '上证指数'], ['sz399001', '深证成指'], ['sh000300', '沪深300']];
+    const hongKong = [['hkHSI', '恒生指数'], ['hkHSTECH', '恒生科技']];
+    const us = [['usINX', '标普500'], ['usIXIC', '纳斯达克'], ['usDJI', '道琼斯']];
+    const markets = [
+      { name: 'A股', entries: mainland, timeZone: 'Asia/Shanghai' },
+      { name: '港股', entries: hongKong, timeZone: 'Asia/Hong_Kong' },
+    ];
+    const sessions = getMarketSessions(now);
+    const nyDate = marketDate(now, 'America/New_York');
+    const nyHour = Number(new Intl.DateTimeFormat('en', {
+      timeZone: 'America/New_York', hour: '2-digit', hourCycle: 'h23',
+    }).format(now));
+    const [quotes, usIndices] = await Promise.all([
+      this.akShareService.getIndexQuotes([...mainland, ...hongKong].map(([symbol]) => symbol)),
+      Promise.all(us.map(async ([symbol, name]) => {
+        const chart = await this.akShareService.getChart(symbol);
+        const bars = (chart?.quotes ?? [])
+          .filter((bar) => /^\d{4}-\d{2}-\d{2}$/.test(bar.date) && bar.close > 0
+            && (bar.date < nyDate || (bar.date === nyDate && nyHour >= 16)))
+          .sort((left, right) => left.date.localeCompare(right.date));
+        const latest = bars[bars.length - 1];
+        const previous = bars[bars.length - 2];
+        return {
+          symbol, name,
+          date: latest?.date ?? null,
+          time: null,
+          price: latest?.close ?? null,
+          changePercent: latest && previous ? (latest.close / previous.close - 1) * 100 : null,
+        };
+      })),
+    ]);
+
+    return [
+      ...markets.map(({ name, entries, timeZone }) => {
+        const localDate = marketDate(now, timeZone);
+        const indices = entries.map(([symbol, label]) => {
+          const quote = quotes.find((item) => item.symbol.toLowerCase() === symbol.toLowerCase());
+          return {
+            symbol, name: label, date: quote?.quote_date ?? null, time: quote?.quote_time ?? null,
+            price: quote && quote.current_price > 0 ? quote.current_price : null,
+            changePercent: quote && quote.current_price > 0 ? quote.change_percent : null,
+          };
+        });
+        const hasToday = indices.some((index) => index.date === localDate);
+        const hour = Number(new Intl.DateTimeFormat('en', {
+          timeZone, hour: '2-digit', hourCycle: 'h23',
+        }).format(now));
+        const trading = sessions.some((session) => session.market === name && session.isTrading);
+        const state = hasToday
+          ? trading ? '盘中' : hour >= (name === 'A股' ? 15 : 16) ? '已收盘' : '休市时段'
+          : '最近报价';
+        return { name, state, indices };
+      }),
+      { name: '美股', state: '最近完整交易日', indices: usIndices },
+    ];
+  }
+
+  async getMarketSnapshot(date = marketDate(new Date())) {
+    return this.marketClose.get(date);
+  }
+
   async getMarketOverview() {
-    const cached = this.getCached<any>('market_overview');
-    if (cached) return cached;
+    const now = new Date();
+    const date = marketDate(now);
+    const cacheKey = `market_overview_${date}`;
+    const cached = this.getCached<Awaited<ReturnType<ReviewService['loadOverview']>>>(cacheKey);
+    const [overview, snapshot] = await Promise.all([
+      cached ?? this.loadOverview(now),
+      this.marketClose.get(date),
+    ]);
+    if (!cached) this.setCache(cacheKey, overview);
+    return { ...overview, snapshot };
+  }
 
-    const [sentimentResult, sectorResult, turnoverResult, flowResult, hsgtResult] =
-      await Promise.allSettled([
-        this.sentimentService.getSentiment(),
-        // 用 A股行业 ETF 计算板块轮动（腾讯K线，本机网络可靠）；美股 ETF K线易超时导致排行空
-        this.sectorService.getRotation('A股'),
-        this.akShareService.getQuotesBatch(['sh000001', 'sz399001']),
-        this.akShareService.getMarketMoneyFlow(),
-        this.akShareService.getHsgtFlow(),
-      ]);
-
-    const sentiment = sentimentResult.status === 'fulfilled' ? sentimentResult.value : null;
+  private async loadOverview(now: Date) {
+    const [markets, sectorResult, flowResult, hsgtResult] = await Promise.allSettled([
+      this.getReviewIndices(now),
+      this.sectorService.getRotation('A股'),
+      this.akShareService.getMarketMoneyFlow(),
+      this.akShareService.getHsgtFlow(),
+    ]);
     const sectors = sectorResult.status === 'fulfilled' ? sectorResult.value : [];
-
-    let marketTurnover: { total: number; sh: number; sz: number } | null = null;
-    if (turnoverResult.status === 'fulfilled') {
-      const sh = turnoverResult.value.find((q) => q.symbol === 'sh000001')?.data?.turnover ?? 0;
-      const sz = turnoverResult.value.find((q) => q.symbol === 'sz399001')?.data?.turnover ?? 0;
-      if (sh + sz > 0) marketTurnover = { total: sh + sz, sh, sz };
-    }
-    const moneyFlow = flowResult.status === 'fulfilled' ? flowResult.value : null;
-    const hsgtFlow = hsgtResult.status === 'fulfilled' ? hsgtResult.value : null;
-
     const sortedSectors = [...sectors].sort((a, b) => b.change1d - a.change1d);
-    const topGainers = sortedSectors.slice(0, 10);
-    const topLosers = sortedSectors.slice(-10).reverse();
-
-    const result = {
-      sentiment,
-      sectorRanking: {
-        gainers: topGainers,
-        losers: topLosers,
-      },
-      marketTurnover,
-      moneyFlow,
-      hsgtFlow,
+    return {
+      markets: markets.status === 'fulfilled' ? markets.value : [],
+      sectorRanking: { gainers: sortedSectors.slice(0, 10), losers: sortedSectors.slice(-10).reverse() },
+      moneyFlow: flowResult.status === 'fulfilled' ? flowResult.value : null,
+      hsgtFlow: hsgtResult.status === 'fulfilled' ? hsgtResult.value : null,
     };
-
-    this.setCache('market_overview', result);
-    return result;
   }
 
   async getSectorRanking(market: string) {
@@ -371,12 +415,12 @@ export class ReviewService {
 
   private async buildReviewItem(
     inputSymbol: string,
-    quotesMap: Map<string, any>,
+    quotesMap: Awaited<ReturnType<StockService['fetchQuotesBatch']>>,
   ): Promise<WatchlistReviewItem | null> {
     const quote = quotesMap.get(inputSymbol);
     if (!quote) return null;
 
-    const { akshare: symbol } = this.stockService.normalizeSymbol(inputSymbol);
+    const { akshare: symbol, market } = this.stockService.normalizeSymbol(inputSymbol);
 
     const [chartResult, patternResult, flowResult] = await Promise.allSettled([
       this.akShareService.getChart(symbol, 'daily'),
@@ -388,18 +432,8 @@ export class ReviewService {
     const pattern = patternResult.status === 'fulfilled' ? patternResult.value : null;
     const flow = flowResult.status === 'fulfilled' ? flowResult.value : null;
 
-    const bars: OHLCV[] = (chart?.quotes ?? [])
-      .filter((q: ChartQuote) => q.close != null && q.volume != null)
-      .map((q: ChartQuote) => ({
-        open: q.open ?? q.close,
-        high: q.high ?? q.close,
-        low: q.low ?? q.close,
-        close: q.close,
-        volume: q.volume ?? 0,
-      }));
-
-    const indicators = computeIndicators(bars);
-    const maStatus = this.buildMaStatus(bars, indicators);
+    const { bars, indicators, date: technicalDate } = this.technicalSnapshot(chart?.quotes ?? [], market);
+    const maStatus = this.buildMaStatus(bars);
     const technicals = this.buildTechnicalSignals(indicators);
     const anomalies = this.detectAnomalies(bars, indicators);
     const recentPatterns = (pattern?.patterns ?? []).slice(0, 5);
@@ -412,7 +446,7 @@ export class ReviewService {
     return {
       symbol: quote.symbol,
       name: quote.name,
-      market: quote.market,
+      market,
       price: quote.current_price,
       change: quote.change,
       changePercent: quote.change_percent,
@@ -424,12 +458,12 @@ export class ReviewService {
       volume: quote.volume,
       turnover: quote.turnover ?? 0,
       turnoverRate: quote.turnover_rate ?? null,
-      // 量比用东财 f50 实时口径（与详情页一致）；volMa5Ratio 是"今日量/5日均量"，两者口径不同
-      volumeRatio: quote.volume_ratio ?? null,
+      volumeRatio: market === 'A股' ? quote.provider_volume_ratio ?? null : null,
       avgVolume: null,
       volMa5Ratio: indicators.volMa5Ratio as number | null,
       netFlow: flow?.summary?.netFlow ?? 0,
       largeNetFlow: flow?.summary?.largeNetFlow ?? 0,
+      technicalDate,
       maStatus,
       technicals,
       patterns: recentPatterns,
@@ -496,7 +530,63 @@ export class ReviewService {
     return points;
   }
 
-  private buildMaStatus(bars: OHLCV[], _indicators: TechnicalValues): MaStatus {
+  private lastCompleteDate(market: string, now: Date) {
+    const timeZone = market === '美股' ? 'America/New_York' : 'Asia/Shanghai';
+    const date = marketDate(now, timeZone);
+    const time = new Intl.DateTimeFormat('en-GB', {
+      timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(now);
+    const close = market === 'A股' ? '15:31' : market === '港股' ? '16:11' : '16:00';
+    return time >= close ? date : daysBefore(date, 1);
+  }
+
+  private technicalSnapshot(quotes: ChartQuote[], market: string, now = new Date()) {
+    const cutoff = this.lastCompleteDate(market, now);
+    const unique = new Map(quotes.filter((bar) => /^\d{4}-\d{2}-\d{2}$/.test(bar.date)
+      && bar.date <= cutoff && Number.isFinite(bar.close) && bar.close > 0)
+      .map((bar) => [bar.date, bar]));
+    const bars = [...unique.values()].sort((left, right) => left.date.localeCompare(right.date)).slice(-320);
+    const indicators = computeIndicators(bars, 1);
+    const latest = bars[bars.length - 1];
+    const previous = bars.slice(-6, -1);
+    const volume = previous.reduce((sum, bar) => sum + bar.volume, 0);
+    indicators.volMa5Ratio = latest && previous.length === 5 && Number.isFinite(volume)
+      && volume > 0 && Number.isFinite(latest.volume) && latest.volume > 0
+      && previous.every((bar) => Number.isFinite(bar.volume) && bar.volume > 0)
+      ? latest.volume / (volume / 5) : null;
+    return { bars, indicators, date: latest?.date ?? null };
+  }
+
+  async getStockTechnicals(rawSymbol: string) {
+    const { akshare, market } = this.stockService.normalizeSymbol(rawSymbol);
+    const chart = await this.akShareService.getChart(akshare, 'daily');
+    const { bars, indicators, date } = this.technicalSnapshot(chart?.quotes ?? [], market);
+    return {
+      date, market, maStatus: this.buildMaStatus(bars), macd: this.buildTechnicalSignals(indicators).macd,
+      volMa5Ratio: indicators.volMa5Ratio as number | null,
+    };
+  }
+
+  async getTradeTechnicals(rawSymbol: string, tradeTime: Date) {
+    const { akshare, market } = this.stockService.normalizeSymbol(rawSymbol);
+    const end = this.lastCompleteDate(market, tradeTime);
+    const start = daysBefore(end, 490);
+    const tradeDate = marketDate(tradeTime, market === '美股' ? 'America/New_York' : 'Asia/Shanghai');
+    const { quotes, adjustment } = await this.akShareService.getTradeDailyChart(akshare, start, tradeDate);
+    const history = quotes.filter((bar) => [bar.open, bar.high, bar.low, bar.close].every(
+      (price) => Number.isFinite(price) && price > 0,
+    ) && Number.isFinite(bar.volume) && bar.volume >= 0);
+    const { bars, indicators, date } = this.technicalSnapshot(history, market, tradeTime);
+    return {
+      date, tradeDate, adjustment,
+      bars: [...bars.slice(-59), ...history.filter((bar) => bar.date === tradeDate && tradeDate > end && bar.close > 0).slice(0, 1)],
+      maStatus: this.buildMaStatus(bars),
+      macd: this.buildTechnicalSignals(indicators).macd,
+      volMa5Ratio: indicators.volMa5Ratio as number | null,
+    };
+  }
+
+  private buildMaStatus(bars: OHLCV[]): MaStatus {
     const closes = bars.map((b) => b.close);
 
     const sma = (data: number[], period: number): number | null => {
@@ -521,6 +611,7 @@ export class ReviewService {
       ma10: ma10 != null ? +ma10.toFixed(2) : null,
       ma20: ma20 != null ? +ma20.toFixed(2) : null,
       ma60: ma60 != null ? +ma60.toFixed(2) : null,
+      distanceToMa20: ma20 ? (closes[closes.length - 1] / ma20 - 1) * 100 : null,
       alignment,
     };
   }
@@ -529,7 +620,7 @@ export class ReviewService {
     let macdSignal = '中性';
     if (ind.macdGoldenCross) macdSignal = '金叉';
     else if (ind.macdDeathCross) macdSignal = '死叉';
-    else if (ind.macdHist != null) macdSignal = (ind.macdHist as number) > 0 ? '多头' : '空头';
+    else if (ind.macdHist) macdSignal = (ind.macdHist as number) > 0 ? '多头' : '空头';
 
     let kdjSignal = '中性';
     if (ind.kdjGoldenCross) kdjSignal = '金叉';

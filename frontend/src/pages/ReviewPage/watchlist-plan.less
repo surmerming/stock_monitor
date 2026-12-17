@@ -1,0 +1,269 @@
+@primary: #5b8def;
+@text: #1a1a2e;
+@text-dim: #8892a4;
+@up: #e8364e;
+@down: #00a86b;
+@neutral: #f5a623;
+@border: #e8eaef;
+@bg: #f7f8fa;
+@card: #ffffff;
+@mono: 'SF Mono', 'Menlo', Consolas, monospace;
+
+.wl-plan {
+  &__head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+
+  &__title {
+    font-size: 15px;
+    font-weight: 600;
+    color: @text;
+    margin: 0 0 4px;
+    line-height: 1.4;
+  }
+
+  &__sub {
+    font-size: 12px;
+    color: @text-dim;
+    line-height: 1.5;
+  }
+
+  &__refresh {
+    flex-shrink: 0;
+    padding: 6px 16px;
+    border: 1.5px solid #d9dce3;
+    border-radius: 8px;
+    background: @card;
+    font-size: 13px;
+    color: @text;
+    cursor: pointer;
+    transition: all 0.2s;
+    white-space: nowrap;
+
+    &:hover {
+      border-color: @primary;
+      color: @primary;
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+  }
+
+  &__error {
+    padding: 10px 16px;
+    background: rgba(232, 54, 78, 0.06);
+    border: 1px solid rgba(232, 54, 78, 0.2);
+    border-radius: 8px;
+    color: @up;
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+
+  &__empty {
+    padding: 40px 16px;
+    background: @card;
+    border: 1px solid @border;
+    border-radius: 12px;
+    color: @text-dim;
+    font-size: 13px;
+    text-align: center;
+    margin-bottom: 16px;
+  }
+
+  &__foot {
+    margin-top: 8px;
+    font-size: 12px;
+    color: @text-dim;
+    line-height: 1.6;
+  }
+}
+
+.wl-group {
+  margin-bottom: 20px;
+
+  &__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  &__label {
+    padding: 3px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    background: rgba(136, 146, 164, 0.1);
+    color: @text-dim;
+  }
+
+  &__count {
+    padding: 2px 7px;
+    border-radius: 20px;
+    background: @bg;
+    border: 1px solid @border;
+    color: @text-dim;
+    font-size: 11px;
+    line-height: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  &__hint {
+    font-size: 12px;
+    color: @text-dim;
+  }
+
+  &__scroll {
+    overflow-x: auto;
+    background: @card;
+    border: 1px solid @border;
+    border-radius: 12px;
+  }
+
+  &--buy &__label {
+    background: rgba(232, 54, 78, 0.08);
+    color: @up;
+  }
+
+  &--wait &__label {
+    background: rgba(245, 166, 35, 0.1);
+    color: @neutral;
+  }
+
+  &--avoid &__label {
+    background: rgba(136, 146, 164, 0.1);
+    color: @text-dim;
+  }
+}
+
+.wl-table {
+  width: 100%;
+  min-width: 880px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+
+  th {
+    padding: 9px 12px;
+    text-align: left;
+    font-size: 12px;
+    font-weight: 500;
+    color: @text-dim;
+    background: @bg;
+    border-bottom: 1px solid @border;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #f5f6f8;
+    vertical-align: top;
+    color: @text;
+    line-height: 1.55;
+    font-family: inherit;
+    word-break: break-word;
+  }
+
+  th:first-child,
+  td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: @card;
+  }
+
+  th:first-child {
+    background: @bg;
+    z-index: 2;
+  }
+
+  tbody tr {
+    transition: background 0.15s;
+
+    &:hover {
+      background: #fafbfc;
+    }
+
+    &:hover td:first-child {
+      background: #fafbfc;
+    }
+  }
+
+  tr:last-child td {
+    border-bottom: none;
+  }
+
+  &__name {
+    min-width: 118px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  &__symbol {
+    margin-top: 2px;
+    font-size: 11px;
+    font-weight: 400;
+    color: @text-dim;
+    font-family: @mono;
+  }
+
+  &__tag {
+    display: inline-block;
+    margin-top: 5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 16px;
+    background: @bg;
+    color: @text-dim;
+  }
+
+  // 买点 / 止损 / 止盈 的价位数字：加粗并按语义着色
+  &__level {
+    font-weight: 700;
+
+    &--entry {
+      color: @primary;
+    }
+
+    &--stop {
+      color: @down;
+    }
+
+    &--take {
+      color: @up;
+    }
+  }
+
+  &__odds {
+    font-weight: 600;
+
+    &--pos {
+      color: @up;
+    }
+
+    &--neg {
+      color: @text-dim;
+    }
+
+    &--neutral {
+      color: @text;
+    }
+  }
+
+  &__note {
+    color: @text-dim;
+    line-height: 1.55;
+  }
+}

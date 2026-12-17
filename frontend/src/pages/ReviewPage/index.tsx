@@ -1,53 +1,35 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type {
-  WatchlistReviewItem,
-  StockReviewDetail,
-  SentimentResult,
-  SectorRotationItem,
-} from '../../types';
+import type { WatchlistReviewItem, StockReviewDetail } from '../../types';
 import { apiFetch } from '../../utils/apiFetch';
-import MarketOverview from './MarketOverview';
+import MarketOverview, { type MarketOverviewData } from './MarketOverview';
 import SectorRanking from './SectorRanking';
+import Disclosures from './Disclosures';
 import ReviewTable from './ReviewTable';
 import StockReviewPanel from './StockReviewPanel';
 import TradeJournal from './TradeJournal';
+import WatchlistPlan from './WatchlistPlan';
 import ReviewCalendar from './ReviewCalendar';
 import './style.less';
 
-type TabKey = 'overview' | 'stocks' | 'journal' | 'calendar';
+type TabKey = 'overview' | 'stocks' | 'watchlist' | 'journal' | 'calendar';
 
 export default function ReviewPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
   const activeTab: TabKey =
-    requestedTab === 'stocks' || requestedTab === 'journal' || requestedTab === 'calendar'
+    requestedTab === 'stocks' || requestedTab === 'watchlist' || requestedTab === 'journal' || requestedTab === 'calendar'
       ? requestedTab
       : 'overview';
   const setActiveTab = (tab: TabKey) => setSearchParams({ tab });
   const [reviewItems, setReviewItems] = useState<WatchlistReviewItem[]>([]);
-  const [marketData, setMarketData] = useState<{
-    sentiment: SentimentResult | null;
-    sectorRanking: { gainers: SectorRotationItem[]; losers: SectorRotationItem[] };
-    marketTurnover: { total: number; sh: number; sz: number } | null;
-    moneyFlow: {
-      time: string;
-      mainNetFlow: number;
-      smallNetFlow: number;
-      mediumNetFlow: number;
-      largeNetFlow: number;
-      superNetFlow: number;
-    } | null;
-    hsgtFlow: {
-      north: { dealAmt: number; netDealAmt: number | null; date: string } | null;
-      south: { dealAmt: number; netDealAmt: number | null; date: string } | null;
-    } | null;
-  } | null>(null);
+  const [marketData, setMarketData] = useState<MarketOverviewData | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
   const [stockDetail, setStockDetail] = useState<StockReviewDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
+  const [disclosureRefresh, setDisclosureRefresh] = useState(0);
 
   const fetchReviewData = useCallback(async () => {
     try {
@@ -101,6 +83,7 @@ export default function ReviewPage() {
   const TABS: { key: TabKey; label: string }[] = [
     { key: 'overview', label: '复盘总览' },
     { key: 'stocks', label: '个股复盘' },
+    { key: 'watchlist', label: '盯盘清单' },
     { key: 'journal', label: '交易日志' },
     { key: 'calendar', label: '复盘日历' },
   ];
@@ -118,7 +101,7 @@ export default function ReviewPage() {
               weekday: 'long',
             })}
           </span>
-          <button className="rv-page__refresh" onClick={fetchReviewData} disabled={loading}>
+          <button className="rv-page__refresh" onClick={() => { void fetchReviewData(); setDisclosureRefresh((value) => value + 1); }} disabled={loading}>
             {loading ? '加载中...' : '刷新数据'}
           </button>
         </div>
@@ -142,6 +125,7 @@ export default function ReviewPage() {
         {activeTab === 'overview' && (
           <div className="rv-overview">
             <MarketOverview data={marketData} loading={loading} />
+            <Disclosures refresh={disclosureRefresh} />
             <SectorRanking data={marketData?.sectorRanking ?? null} loading={loading} />
           </div>
         )}
@@ -160,6 +144,7 @@ export default function ReviewPage() {
           </div>
         )}
 
+        {activeTab === 'watchlist' && <WatchlistPlan />}
         {activeTab === 'journal' && <TradeJournal />}
         {activeTab === 'calendar' && <ReviewCalendar />}
       </div>

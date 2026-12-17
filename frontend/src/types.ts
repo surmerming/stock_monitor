@@ -316,6 +316,7 @@ export interface MaStatus {
   ma10: number | null;
   ma20: number | null;
   ma60: number | null;
+  distanceToMa20: number | null;
   alignment: 'bullish' | 'bearish' | 'mixed';
 }
 
@@ -363,6 +364,7 @@ export interface WatchlistReviewItem {
   volMa5Ratio: number | null;
   netFlow: number;
   largeNetFlow: number;
+  technicalDate: string | null;
   maStatus: MaStatus;
   technicals: TechnicalSignals;
   patterns: PatternSignal[];
@@ -394,9 +396,11 @@ export interface StockReviewDetail {
     turnover: number;
     turnoverRate: number | null;
     volumeRatio: number | null;
+    volMa5Ratio: number | null;
     marketCap: number | null;
     pe: number | null;
   };
+  technicalDate: string | null;
   maStatus: MaStatus;
   technicals: TechnicalSignals;
   patterns: PatternSignal[];

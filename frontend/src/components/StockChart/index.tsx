@@ -4,6 +4,8 @@ import {
   ColorType,
   CrosshairMode,
   CandlestickSeries,
+  createSeriesMarkers,
+  type Time,
   AreaSeries,
   HistogramSeries,
   type UTCTimestamp,
@@ -144,6 +146,7 @@ const fullscreenBtnStyle: CSSProperties = {
 };
 
 interface StockChartProps {
+  tradeMarker?: { date: string; price: number; showPriceLine: boolean; direction: 'BUY' | 'SELL' };
   quotes: ChartQuote[];
   type?: 'area' | 'candle';
   prevClose?: number | null;
@@ -170,6 +173,7 @@ export default function StockChart({
   timezone,
   liveTurnoverRate,
   livePeRatio,
+  tradeMarker,
 }: StockChartProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -290,6 +294,20 @@ export default function StockChart({
           low: q.low!,
         }));
       candleSeries.setData(data);
+      if (tradeMarker && quotes.some((quote) => quote.date === tradeMarker.date)) {
+        const buy = tradeMarker.direction === 'BUY';
+        const color = buy ? CHART_COLORS.up : CHART_COLORS.down;
+        createSeriesMarkers(candleSeries, [{
+          time: tradeMarker.date as Time,
+          position: buy ? 'belowBar' : 'aboveBar',
+          shape: buy ? 'arrowUp' : 'arrowDown',
+          color,
+          text: `${buy ? '买入' : '卖出'} ${tradeMarker.price}`,
+        }]);
+        if (tradeMarker.showPriceLine) {
+          candleSeries.createPriceLine({ price: tradeMarker.price, title: '成交价', color });
+        }
+      }
 
       const volSeries = chart.addSeries(HistogramSeries, {
         priceFormat: { type: 'volume' },
@@ -408,7 +426,7 @@ export default function StockChart({
       chartRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quotes, type, prevClose, height, timezone, fullscreen]);
+  }, [quotes, type, prevClose, height, timezone, fullscreen, tradeMarker]);
 
   const isUp = legend ? legend.change >= 0 : true;
   const trendColor = isUp ? CHART_COLORS.up : CHART_COLORS.down;

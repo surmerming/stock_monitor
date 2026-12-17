@@ -21,6 +21,7 @@ import { SentimentModule } from './sentiment/sentiment.module';
 import { ReviewModule } from './review/review.module';
 import { TradeModule } from './trade/trade.module';
 import { ReviewNoteModule } from './review-note/review-note.module';
+import { WatchlistPlanModule } from './watchlist-plan/watchlist-plan.module';
 import { DailyReviewModule } from './daily-review/daily-review.module';
 import { AuthModule } from './auth/auth.module';
 import { StockCommentModule } from './stock-comment/stock-comment.module';
@@ -31,6 +32,7 @@ import { AlertHistory } from './alert/alert-history.entity';
 import { ScreenerStrategy } from './screener/strategy.entity';
 import { Trade } from './trade/trade.entity';
 import { ReviewNote } from './review-note/review-note.entity';
+import { WatchlistPlan } from './watchlist-plan/watchlist-plan.entity';
 import { DailyReviewConfig } from './daily-review/config.entity';
 import { DailyReview } from './daily-review/review.entity';
 import { DailyReviewRun } from './daily-review/run.entity';
@@ -59,6 +61,7 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
         ScreenerStrategy,
         Trade,
         ReviewNote,
+        WatchlistPlan,
         DailyReviewConfig,
         DailyReview,
         DailyReviewRun,
@@ -88,6 +91,7 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
     ReviewModule,
     TradeModule,
     ReviewNoteModule,
+    WatchlistPlanModule,
     DailyReviewModule,
     StockCommentModule,
     NewsModule,

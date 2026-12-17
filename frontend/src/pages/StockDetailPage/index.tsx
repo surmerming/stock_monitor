@@ -1,9 +1,12 @@
+import OwnershipPanel from './OwnershipPanel';
+import Disclosures from '../ReviewPage/Disclosures';
 import InvestmentCaseCard from '../../components/InvestmentCase';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuoteSSE } from '../../hooks/useQuoteSSE';
 import { useWatchlist } from '../../hooks/useWatchlist';
 import StockChart from '../../components/StockChart';
+import { StockTechnicalSnapshot } from '../../components/TechnicalSnapshot';
 import StockPattern from '../../components/StockPattern';
 import StockInteraction from '../../components/StockInteraction';
 import { formatVolume, formatMarketCap } from '../../utils/format';
@@ -172,8 +175,14 @@ interface DetailResponse {
   news?: NewsItem[];
 }
 
-interface IncomeItem {
+interface ReportPeriod {
   date: string;
+  filed?: string | null;
+  currency?: string | null;
+  sourceUrl?: string;
+}
+
+interface IncomeItem extends ReportPeriod {
   periodType?: string;
   totalRevenue: number | null;
   grossProfit: number | null;
@@ -188,8 +197,7 @@ interface IncomeItem {
   sellingGeneralAndAdministration: number | null;
 }
 
-interface BalanceItem {
-  date: string;
+interface BalanceItem extends ReportPeriod {
   periodType?: string;
   totalAssets: number | null;
   totalLiabilitiesNetMinorityInterest: number | null;
@@ -202,8 +210,7 @@ interface BalanceItem {
   receivables: number | null;
 }
 
-interface CashflowItem {
-  date: string;
+interface CashflowItem extends ReportPeriod {
   periodType?: string;
   operatingCashFlow: number | null;
   capitalExpenditure: number | null;
@@ -219,7 +226,12 @@ interface FinancialsPeriod {
 }
 
 interface FinancialsData {
+  status?: 'ready' | 'partial' | 'unavailable' | 'unsupported';
+  source?: { name: string; url: string } | null;
+  interimLabel?: string;
   quarterly: FinancialsPeriod;
+  singleQuarter?: FinancialsPeriod | null;
+  trailingYear?: FinancialsPeriod | null;
   annual: FinancialsPeriod;
   earningsChart: {
     yearly?: { date: number; revenue: number; earnings: number }[];
@@ -372,6 +384,7 @@ export default function StockDetailPage() {
       </div>
 
       {upperSymbol && <InvestmentCaseCard key={upperSymbol} symbol={upperSymbol} name={name} />}
+      {upperSymbol && <Disclosures key={upperSymbol} symbol={upperSymbol} />}
 
       <div className="stock-detail__chart-section">
         <div className="stock-detail__range-tabs">
@@ -402,6 +415,8 @@ export default function StockDetailPage() {
         </div>
       </div>
 
+      {symbol && <StockTechnicalSnapshot key={symbol} symbol={symbol} />}
+
       <div className="stock-detail__panels">
         <FundamentalPanel detail={detail} liveQuote={liveQuote} loading={detailLoading} />
         <div className="stock-detail__side-panels">
@@ -413,6 +428,7 @@ export default function StockDetailPage() {
       <ShortInterestPanel detail={detail} loading={detailLoading} />
 
       <FinancialReportPanel financials={financials} loading={financialsLoading} />
+      {upperSymbol && <OwnershipPanel key={upperSymbol} symbol={upperSymbol} />}
 
       {detail?.news && detail.news.length > 0 && (
         <div className="events-panel">
@@ -808,7 +824,7 @@ function ShortInterestPanel({ detail, loading }: ShortInterestPanelProps) {
   );
 }
 
-type FinPeriodTab = 'quarterly' | 'annual';
+type FinPeriodTab = 'quarterly' | 'annual' | 'singleQuarter' | 'trailingYear';
 
 function fmtFinDate(d: string): string {
   const dt = new Date(d);
@@ -835,16 +851,20 @@ interface FinancialReportPanelProps {
 }
 
 function FinancialReportPanel({ financials, loading }: FinancialReportPanelProps) {
-  const [periodTab, setPeriodTab] = useState<FinPeriodTab>('quarterly');
+  const [periodTab, setPeriodTab] = useState<FinPeriodTab>('annual');
   const [sheetTab, setSheetTab] = useState<FinSheetTab>('income');
 
-  const periodData = financials?.[periodTab];
-
-  const hasAnyData =
-    periodData &&
-    (periodData.income.length > 0 ||
-      periodData.balance.length > 0 ||
-      periodData.cashflow.length > 0);
+  const hasFlows = (period: FinancialsPeriod | null | undefined) =>
+    Boolean(period?.income.length || period?.cashflow.length);
+  const tabs = [
+    { key: 'trailingYear', label: '滚动四季（TTM）', visible: hasFlows(financials?.trailingYear) },
+    { key: 'singleQuarter', label: '单季度', visible: hasFlows(financials?.singleQuarter) },
+    { key: 'quarterly', label: financials?.interimLabel || '中期', visible: true },
+    { key: 'annual', label: '年报', visible: true },
+  ] as const;
+  const visibleTabs = tabs.filter((tab) => tab.visible);
+  const activePeriod = visibleTabs.some(({ key }) => key === periodTab) ? periodTab : 'annual';
+  const periodData = financials?.[activePeriod];
 
   if (loading) {
     return (
@@ -854,24 +874,48 @@ function FinancialReportPanel({ financials, loading }: FinancialReportPanelProps
     );
   }
 
-  if (!financials || !hasAnyData) return null;
+  if (!financials || financials.status === 'unavailable' || financials.status === 'unsupported') {
+    return (
+      <div className="fin-panel">
+        <h3 className="fin-panel__title">财务报表</h3>
+        <div className="fin-panel__empty">当前标的财报暂不可用</div>
+      </div>
+    );
+  }
 
   return (
     <div className="fin-panel">
       <div className="fin-panel__header">
         <h3 className="fin-panel__title">财务报表</h3>
         <div className="fin-panel__period-tabs">
-          {(['quarterly', 'annual'] as const).map((p) => (
+          {visibleTabs.map(({ key, label }) => (
             <button
-              key={p}
-              className={`fin-panel__period-btn ${periodTab === p ? 'fin-panel__period-btn--active' : ''}`}
-              onClick={() => setPeriodTab(p)}
+              key={key}
+              aria-pressed={activePeriod === key}
+              className={`fin-panel__period-btn ${activePeriod === key ? 'fin-panel__period-btn--active' : ''}`}
+              onClick={() => setPeriodTab(key)}
             >
-              {p === 'quarterly' ? '季报' : '年报'}
+              {label}
             </button>
           ))}
         </div>
       </div>
+
+      {financials.source && (
+        <p className="fin-panel__source">
+          数据来源 {financials.source.name} · 金额按报表原币单位展示
+          {financials.status === 'partial' && ' · 部分报表暂未获取'}
+          {' · '}
+          <a href={financials.source.url} target="_blank" rel="noreferrer">查询来源</a>
+        </p>
+      )}
+      {activePeriod === 'singleQuarter' && (
+        <p className="fin-panel__source">单季流量按相邻累计报表相减，资产负债表为季末余额。</p>
+      )}
+      {activePeriod === 'trailingYear' && (
+        <p className="fin-panel__source">营业收入和现金流按最近四个连续季度合计，资产负债表为最新季末余额。</p>
+      )}
+      {periodData && <OperatingBridge period={periodData} interim={activePeriod === 'quarterly'} /> }
 
       <div className="fin-panel__sheet-tabs">
         {SHEET_TABS.map(({ key, label }) => (
@@ -889,6 +933,47 @@ function FinancialReportPanel({ financials, loading }: FinancialReportPanelProps
       {sheetTab === 'balance' && <BalanceTable items={periodData?.balance ?? []} />}
       {sheetTab === 'cashflow' && <CashflowTable items={periodData?.cashflow ?? []} />}
     </div>
+  );
+}
+
+function OperatingBridge({ period, interim }: { period: FinancialsPeriod; interim: boolean }) {
+  const dates = [...new Set([...period.income, ...period.cashflow].map((item) => item.date))]
+    .sort().reverse();
+  const latestSeason = dates[0]?.slice(5);
+  const comparable = dates.filter((date) => !interim || date.slice(5) === latestSeason).slice(0, 4);
+  if (!comparable.length) return null;
+  const income = new Map(period.income.map((row) => [row.date, row]));
+  const cashflow = new Map(period.cashflow.map((row) => [row.date, row]));
+  const data = comparable.map((date) => ({ date, income: income.get(date), cashflow: cashflow.get(date) }));
+  return (
+    <section className="fin-panel__bridge">
+      <h4>经营与现金转化</h4>
+      <p className="fin-panel__source">
+        {interim && '中期只对比相同截止月日的累计期 · '}
+        自由现金流 = 经营现金流 − 资本开支
+      </p>
+      <FinTable dates={comparable} data={data.map((row) => ({
+        ...row, filed: row.cashflow?.filed ?? row.income?.filed,
+        currency: row.cashflow?.currency ?? row.income?.currency,
+        sourceUrl: row.cashflow?.sourceUrl ?? row.income?.sourceUrl,
+      }))} rows={[
+        { key: 'revenue', label: '营业收入', getter: (row) => fmtFinNum(row.income?.totalRevenue ?? null) },
+        { key: 'revenueYoY', label: '营业收入同比', getter: (row) => {
+          const previousDate = String(Number(row.date.slice(0, 4)) - 1) + row.date.slice(4);
+          const prior = income.get(previousDate);
+          const current = row.income;
+          if (!prior?.totalRevenue || prior.totalRevenue < 0 || current?.totalRevenue == null
+            || !prior.currency || prior.currency !== current.currency) return '—';
+          return `${((current.totalRevenue / prior.totalRevenue - 1) * 100).toFixed(2)}%`;
+        } },
+        { key: 'gross', label: '毛利率', getter: (row) => calcMargin(row.income?.grossProfit ?? null, row.income?.totalRevenue ?? null) },
+        { key: 'operatingIncome', label: '营业利润', getter: (row) => fmtFinNum(row.income?.operatingIncome ?? null) },
+        { key: 'ocf', label: '经营现金流', getter: (row) => fmtFinNum(row.cashflow?.operatingCashFlow ?? null) },
+        { key: 'capex', label: '资本开支', getter: (row) => fmtFinNum(row.cashflow?.capitalExpenditure ?? null) },
+        { key: 'fcf', label: '自由现金流', getter: (row) => fmtFinNum(row.cashflow?.freeCashFlow ?? null), highlight: true },
+        { key: 'fcfMargin', label: '自由现金流率', getter: (row) => calcMargin(row.cashflow?.freeCashFlow ?? null, row.income?.totalRevenue ?? null) },
+      ]} />
+    </section>
   );
 }
 
@@ -1020,24 +1105,29 @@ function CashflowTable({ items }: { items: CashflowItem[] }) {
   return <FinTable dates={sorted.map((r) => r.date)} rows={rows} data={sorted} />;
 }
 
-interface FinTableProps<T> {
+interface FinTableProps<T extends ReportPeriod> {
   dates: string[];
   rows: { label: string; key: string; getter: (r: T) => string; highlight?: boolean }[];
   data: T[];
 }
 
-function FinTable<T>({ dates, rows, data }: FinTableProps<T>) {
+function FinTable<T extends ReportPeriod>({ dates, rows, data }: FinTableProps<T>) {
   return (
     <div className="fin-panel__table-wrap">
       <table className="fin-panel__table">
         <thead>
           <tr>
             <th className="fin-panel__th fin-panel__th--label">指标</th>
-            {dates.map((d) => (
-              <th key={d} className="fin-panel__th">
-                {fmtFinDate(d)}
-              </th>
-            ))}
+            {dates.map((date, index) => {
+              const report = data[index];
+              return (
+                <th key={date} className="fin-panel__th">
+                  {report.sourceUrl ? <a href={report.sourceUrl} target="_blank" rel="noreferrer">{fmtFinDate(date)}</a> : fmtFinDate(date)}
+                  <small className="fin-panel__report-meta">{report.currency || '币种未标注'}</small>
+                  {report.filed && <small className="fin-panel__report-meta">源数据披露 {report.filed}</small>}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>

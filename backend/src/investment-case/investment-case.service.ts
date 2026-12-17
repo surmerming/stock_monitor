@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { validateEvent, validateValuation } from './research.validation';
+import { validateEvent, validateValuation, validateOperatingMetric } from './research.validation';
 import type { ResearchEvent } from './research.types';
 import {
   BadRequestException,
@@ -65,6 +65,7 @@ export class InvestmentCaseService {
         'data',
         'valuation',
         'events',
+        'operatingMetrics',
         'version',
         'createdAt',
         'updatedAt',
@@ -156,6 +157,28 @@ export class InvestmentCaseService {
       { valuation: input.valuation },
       '更新估值情景',
       true,
+    );
+  }
+
+  async saveOperatingMetric(userId: number, symbol: string, body: unknown) {
+    const { version, metric } = validateOperatingMetric(body);
+    const row = await this.current(userId, symbol, version);
+    const other = (row.operatingMetrics ?? []).filter(
+      (item) =>
+        item.name !== metric.name ||
+        item.period !== metric.period ||
+        item.end !== metric.end ||
+        item.unit !== metric.unit,
+    );
+    if (other.length >= 200) throw new BadRequestException('单只股票最多记录 200 条经营指标');
+    return this.update(
+      userId,
+      symbol,
+      version,
+      { operatingMetrics: [metric, ...other] },
+      '更新经营指标',
+      false,
+      row,
     );
   }
 

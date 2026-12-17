@@ -6,9 +6,12 @@ import { StockModule } from '../stock/stock.module';
 import { WatchlistModule } from '../watchlist/watchlist.module';
 import { MoneyFlowModule } from '../moneyflow/moneyflow.module';
 import { PatternModule } from '../pattern/pattern.module';
-import { SentimentModule } from '../sentiment/sentiment.module';
+import { MarketCloseService } from './market-close.service';
 import { SectorModule } from '../sector/sector.module';
 import { DetailModule } from '../detail/detail.module';
+import { TradeModule } from '../trade/trade.module';
+import { IntradayVolumeService } from './intraday-volume.service';
+import { DisclosuresService } from './disclosures.service';
 
 @Module({
   imports: [
@@ -17,11 +20,11 @@ import { DetailModule } from '../detail/detail.module';
     WatchlistModule,
     MoneyFlowModule,
     PatternModule,
-    SentimentModule,
     SectorModule,
     DetailModule,
+    TradeModule,
   ],
-  providers: [ReviewService],
+  providers: [ReviewService, MarketCloseService, DisclosuresService, IntradayVolumeService],
   controllers: [ReviewController],
   exports: [ReviewService],
 })

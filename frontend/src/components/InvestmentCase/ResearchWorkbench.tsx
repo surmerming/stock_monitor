@@ -4,6 +4,7 @@ import { quoteIssue } from '../../pages/DashboardPage/decision';
 import EventPanel from './EventPanel';
 import ValuationPanel, { type ResearchPanelProps } from './ValuationPanel';
 import CaseHistory from './CaseHistory';
+import OperatingMetrics from './OperatingMetrics';
 export default function ResearchWorkbench({
   item,
   mutate,
@@ -39,6 +40,7 @@ export default function ResearchWorkbench({
       <div className="research-pool__tabs">
         {Object.entries({
           events: '事件与证据',
+          metrics: '经营指标',
           valuation: '估值情景',
           history: '判断变化历史',
         }).map(([key, label]) => (
@@ -49,6 +51,8 @@ export default function ResearchWorkbench({
       </div>
       {tab === 'events' ? (
         <EventPanel item={item} mutate={mutate} onEditing={editing} name={name} />
+      ) : tab === 'metrics' ? (
+        <OperatingMetrics item={item} mutate={mutate} onEditing={editing} />
       ) : tab === 'valuation' ? (
         <ValuationPanel
           item={item}

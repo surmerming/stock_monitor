@@ -45,6 +45,10 @@ $ pnpm run start:dev
 $ pnpm run start:prod
 ```
 
+## 美股披露
+
+在后端进程环境中设置 `SEC_CONTACT`，值为负责人的名称和电子邮箱。后端用它构造 SEC EDGAR 请求的 User-Agent。A 股披露通过巨潮资讯查询，港股个股提供披露易入口。
+
 ## Test
 
 ```bash

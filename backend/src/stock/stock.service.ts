@@ -26,6 +26,7 @@ export interface StockQuote {
   turnover: number | null;
   turnover_rate: number | null;
   volume_ratio: number | null;
+  provider_volume_ratio?: number;
   roe: number | null;
   gross_margin: number | null;
   net_margin: number | null;
@@ -157,6 +158,7 @@ export class StockService {
       turnover: raw.turnover ?? null,
       turnover_rate: raw.turnover_rate ?? null,
       volume_ratio: raw.volume_ratio ?? null,
+      provider_volume_ratio: raw.provider_volume_ratio,
       roe: raw.roe ?? null,
       gross_margin: raw.gross_margin ?? null,
       net_margin: raw.net_margin ?? null,

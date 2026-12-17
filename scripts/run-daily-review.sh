@@ -106,6 +106,13 @@ done
 cp "$PROMPT_FILE"  "$PROMPT_CONTENT_FILE"
 cp "$HOLDINGS_FILE" "$HOLDINGS_CONTENT_FILE"
 
+MARKET_SNAPSHOT_FILE="${TMPDIR_RUN}/market-snapshot.json"
+if ! curl -fsS --max-time 10 --get "${BASE_URL}/api/review/market-snapshot" \
+  --data-urlencode "date=${DATE}" "${API_HEADERS[@]}" > "$MARKET_SNAPSHOT_FILE"; then
+  echo '{"status":"unavailable","snapshot":null}' > "$MARKET_SNAPSHOT_FILE"
+  log "warn: market snapshot unavailable"
+fi
+
 # 把实盘数据拼到模板前面：复盘必须先看交易日志、持仓和昨日计划
 {
   echo "# 实盘数据（系统自动注入，复盘与对账以此为准）"
@@ -126,6 +133,10 @@ cp "$HOLDINGS_FILE" "$HOLDINGS_CONTENT_FILE"
   echo
   echo "## 自选股池（仅用于发现机会，不是真实持仓）"
   cat "$HOLDINGS_CONTENT_FILE"
+  echo
+  echo "## A 股盘后快照"
+  echo "仅当快照日期等于报告日期时作为当日数据。较早快照只用于参考；缺失字段不要估算。成交额单位为元，成交量单位为股，沪深北普通股与 ETF 分开。涨跌停为东财池口径；无成交不等同于确认停牌。"
+  cat "$MARKET_SNAPSHOT_FILE"
   echo
   echo "===== 复盘模板 ====="
   cat "$PROMPT_CONTENT_FILE"
@@ -180,9 +191,9 @@ log "HTML 已生成: ${OUTPUT_SIZE} 字节"
 TITLE="每日复盘-$(echo "$DATE" | tr -d '-')"
 
 BODY_FILE="${TMPDIR_RUN}/body.json"
-python3 - "$OUTPUT_FILE" "$RUN_ID" "$DATE" "$TITLE" > "$BODY_FILE" <<'PY'
+python3 - "$OUTPUT_FILE" "$RUN_ID" "$DATE" "$TITLE" "$MARKET_SNAPSHOT_FILE" > "$BODY_FILE" <<'PY'
 import json, re, sys, datetime
-output_file, run_id, date, title = sys.argv[1:5]
+output_file, run_id, date, title, snapshot_file = sys.argv[1:6]
 with open(output_file, "r", encoding="utf-8") as f:
     html = f.read()
 
@@ -199,6 +210,12 @@ if m:
 else:
     print("warn: 报告未找到 id=daily-plan 的 JSON，次日将无法自动对账", file=sys.stderr)
 
+try:
+    with open(snapshot_file, encoding="utf-8") as f:
+        market_snapshot = json.load(f)
+except (OSError, ValueError):
+    market_snapshot = None
+
 body = {
     "content": html,
     "title": title,
@@ -208,6 +225,7 @@ body = {
         "generatedAt": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
         "fileSize": len(html),
         "plan": plan,
+        "marketSnapshot": market_snapshot,
     },
     "runId": int(run_id),
 }

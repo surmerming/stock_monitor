@@ -114,6 +114,7 @@ let StockService = StockService_1 = class StockService {
             turnover: raw.turnover ?? null,
             turnover_rate: raw.turnover_rate ?? null,
             volume_ratio: raw.volume_ratio ?? null,
+            provider_volume_ratio: raw.provider_volume_ratio,
             roe: raw.roe ?? null,
             gross_margin: raw.gross_margin ?? null,
             net_margin: raw.net_margin ?? null,

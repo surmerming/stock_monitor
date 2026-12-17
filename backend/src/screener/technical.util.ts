@@ -164,6 +164,7 @@ function calcMACD(
   fast = 12,
   slow = 26,
   signal = 9,
+  crossLookback = 3,
 ): {
   dif: number | null;
   dea: number | null;
@@ -190,7 +191,7 @@ function calcMACD(
 
   let goldenCross = 0;
   let deathCross = 0;
-  for (let i = Math.max(1, difArr.length - 3); i < difArr.length; i++) {
+  for (let i = Math.max(1, difArr.length - crossLookback); i < difArr.length; i++) {
     if (difArr[i] > deaArr[i] && difArr[i - 1] <= deaArr[i - 1]) goldenCross = 1;
     if (difArr[i] < deaArr[i] && difArr[i - 1] >= deaArr[i - 1]) deathCross = 1;
   }
@@ -242,7 +243,7 @@ function calcCR(highs: number[], lows: number[], closes: number[], period = 26):
   return sumDown > 0 ? (sumUp / sumDown) * 100 : null;
 }
 
-export function computeIndicators(bars: OHLCV[]): TechnicalValues {
+export function computeIndicators(bars: OHLCV[], macdCrossLookback = 3): TechnicalValues {
   const result: TechnicalValues = {};
 
   if (bars.length < 5) {
@@ -304,7 +305,7 @@ export function computeIndicators(bars: OHLCV[]): TechnicalValues {
   result.kdjDeathCross = kdj.deathCross;
 
   // MACD (12, 26, 9)
-  const macd = calcMACD(closes);
+  const macd = calcMACD(closes, 12, 26, 9, macdCrossLookback);
   result.macdDif = macd.dif;
   result.macdDea = macd.dea;
   result.macdHist = macd.hist;

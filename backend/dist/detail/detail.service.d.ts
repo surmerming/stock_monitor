@@ -1,10 +1,12 @@
 import { AkShareService } from '../akshare/akshare.service';
 import { StockService } from '../stock/stock.service';
+import { FinancialStatementsService } from './financial-statements.service';
 export declare class DetailService {
     private readonly stockService;
     private readonly akShareService;
+    private readonly financialStatements;
     private readonly logger;
-    constructor(stockService: StockService, akShareService: AkShareService);
+    constructor(stockService: StockService, akShareService: AkShareService, financialStatements: FinancialStatementsService);
     getChart(rawSymbol: string, interval?: '1m' | '5m' | '15m' | '1d' | '1wk' | '1mo' | '3mo' | '1y', _range?: string): Promise<{
         meta: {
             symbol: string;
@@ -132,50 +134,32 @@ export declare class DetailService {
         news: any[];
     }>;
     getFinancials(rawSymbol: string): Promise<{
-        quarterly: {
-            income: any[];
-            balance: any[];
-            cashflow: any[];
-        };
         annual: {
-            income: {
-                date: any;
-                periodType: string;
-                totalRevenue: any;
-                grossProfit: any;
-                operatingIncome: any;
-                netIncome: any;
-                ebit: any;
-                ebitda: any;
-                dilutedEPS: any;
-                basicEPS: any;
-                costOfRevenue: any;
-                researchAndDevelopment: any;
-                sellingGeneralAndAdministration: any;
-            }[];
-            balance: {
-                date: any;
-                periodType: string;
-                totalAssets: any;
-                totalLiabilitiesNetMinorityInterest: any;
-                stockholdersEquity: any;
-                cashAndCashEquivalents: any;
-                totalDebt: any;
-                currentAssets: any;
-                currentLiabilities: any;
-                inventory: any;
-                receivables: any;
-            }[];
-            cashflow: {
-                date: any;
-                periodType: string;
-                operatingCashFlow: any;
-                capitalExpenditure: any;
-                freeCashFlow: any;
-                investingCashFlow: any;
-                financingCashFlow: any;
-            }[];
+            income: import("./financial-statements.service").FinancialRow[];
+            balance: import("./financial-statements.service").FinancialRow[];
+            cashflow: import("./financial-statements.service").FinancialRow[];
+        };
+        quarterly: {
+            income: import("./financial-statements.service").FinancialRow[];
+            balance: import("./financial-statements.service").FinancialRow[];
+            cashflow: import("./financial-statements.service").FinancialRow[];
+        };
+        status: string;
+        source: {
+            name: string;
+            url: string;
         };
         earningsChart: any;
+        interimLabel: string;
+        singleQuarter: {
+            income: import("./financial-statements.service").FinancialRow[];
+            balance: import("./financial-statements.service").FinancialRow[];
+            cashflow: import("./financial-statements.service").FinancialRow[];
+        };
+        trailingYear: {
+            income: import("./financial-statements.service").FinancialRow[];
+            balance: import("./financial-statements.service").FinancialRow[];
+            cashflow: import("./financial-statements.service").FinancialRow[];
+        };
     }>;
 }

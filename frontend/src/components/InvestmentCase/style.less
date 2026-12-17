@@ -369,3 +369,25 @@
     flex-wrap: wrap;
   }
 }
+
+.operating-metrics__form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+
+  label {
+    display: grid;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+
+.operating-metrics__source,
+.operating-metrics__actions {
+  grid-column: 1 / -1;
+}
+
+.operating-metrics__actions {
+  display: flex;
+  gap: 8px;
+}

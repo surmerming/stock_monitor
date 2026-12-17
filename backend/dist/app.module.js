@@ -30,6 +30,7 @@ const sentiment_module_1 = require("./sentiment/sentiment.module");
 const review_module_1 = require("./review/review.module");
 const trade_module_1 = require("./trade/trade.module");
 const review_note_module_1 = require("./review-note/review-note.module");
+const watchlist_plan_module_1 = require("./watchlist-plan/watchlist-plan.module");
 const daily_review_module_1 = require("./daily-review/daily-review.module");
 const auth_module_1 = require("./auth/auth.module");
 const stock_comment_module_1 = require("./stock-comment/stock-comment.module");
@@ -40,6 +41,7 @@ const alert_history_entity_1 = require("./alert/alert-history.entity");
 const strategy_entity_1 = require("./screener/strategy.entity");
 const trade_entity_1 = require("./trade/trade.entity");
 const review_note_entity_1 = require("./review-note/review-note.entity");
+const watchlist_plan_entity_1 = require("./watchlist-plan/watchlist-plan.entity");
 const config_entity_1 = require("./daily-review/config.entity");
 const review_entity_1 = require("./daily-review/review.entity");
 const run_entity_1 = require("./daily-review/run.entity");
@@ -71,6 +73,7 @@ exports.AppModule = AppModule = __decorate([
                     strategy_entity_1.ScreenerStrategy,
                     trade_entity_1.Trade,
                     review_note_entity_1.ReviewNote,
+                    watchlist_plan_entity_1.WatchlistPlan,
                     config_entity_1.DailyReviewConfig,
                     review_entity_1.DailyReview,
                     run_entity_1.DailyReviewRun,
@@ -100,6 +103,7 @@ exports.AppModule = AppModule = __decorate([
             review_module_1.ReviewModule,
             trade_module_1.TradeModule,
             review_note_module_1.ReviewNoteModule,
+            watchlist_plan_module_1.WatchlistPlanModule,
             daily_review_module_1.DailyReviewModule,
             stock_comment_module_1.StockCommentModule,
             news_module_1.NewsModule,

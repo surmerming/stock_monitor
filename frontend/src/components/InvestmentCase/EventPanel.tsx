@@ -11,6 +11,14 @@ interface NewsCandidate {
   publishTime: number | string;
   summary?: string;
 }
+interface DisclosureCandidate {
+  id: string;
+  title: string;
+  date: string;
+  url: string;
+  source: string;
+  category: string;
+}
 type EventDraft = Pick<
   ResearchEvent,
   | 'title'
@@ -55,6 +63,44 @@ export default function EventPanel({
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [disclosures, setDisclosures] = useState<DisclosureCandidate[]>([]);
+  const [disclosureMessage, setDisclosureMessage] = useState('');
+  const [loadingDisclosures, setLoadingDisclosures] = useState(false);
+
+  async function loadDisclosures() {
+    setLoadingDisclosures(true);
+    setDisclosureMessage('');
+    setDisclosures([]);
+    try {
+      const response = await apiFetch(`/api/review/disclosures/${encodeURIComponent(item.symbol)}`);
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (result.status !== 'ready') throw new Error();
+      setDisclosures(result.items);
+      if (!result.items.length) setDisclosureMessage('近期暂无匹配的重点披露。');
+    } catch {
+      setDisclosureMessage('公告暂未获取，可在记录事件时填写原文链接。');
+    } finally {
+      setLoadingDisclosures(false);
+    }
+  }
+
+  function useDisclosure(candidate: DisclosureCandidate) {
+    setDraft({
+      ...blankEvent(),
+      title: candidate.title.slice(0, 500),
+      date: candidate.date,
+      sourceUrl: safeSourceUrl(candidate.url) || '',
+      sourceName: candidate.source,
+      kind: candidate.category === '业绩与财报' ? 'earnings' : 'announcement',
+    });
+    setId(null);
+    setVersion(item.version);
+    setMessage('');
+    setEditing(true);
+    onEditing(true);
+  }
+
   function edit(event?: ResearchEvent, candidate?: NewsCandidate) {
     const next = event ? { ...event } : blankEvent();
     if (candidate) {
@@ -127,6 +173,30 @@ export default function EventPanel({
       </div>
       {!editing && (
         <>
+          <button onClick={loadDisclosures} disabled={loadingDisclosures}>
+            {loadingDisclosures ? '加载中…' : '查看近期公司披露'}
+          </button>
+          {disclosureMessage && <p className="investment-case__hint">{disclosureMessage}</p>}
+          <div className="research-candidates">
+            {disclosures.map((candidate) => (
+              <div key={candidate.id}>
+                <div>
+                  <strong>{candidate.title}</strong>
+                  <small>
+                    {candidate.date} · {candidate.source}
+                  </small>
+                </div>
+                <button
+                  disabled={item.events?.some((record) => record.sourceUrl === candidate.url)}
+                  onClick={() => useDisclosure(candidate)}
+                >
+                  {item.events?.some((record) => record.sourceUrl === candidate.url)
+                    ? '已关联'
+                    : '关联到假设'}
+                </button>
+              </div>
+            ))}
+          </div>
           <form onSubmit={search} className="research-search">
             <label>
               搜索已归档资讯

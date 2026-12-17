@@ -84,6 +84,7 @@ export class TradeController {
       notes?: string;
       takeProfit?: number;
       stopLoss?: number;
+      hkdToCnyRate?: number;
     },
   ) {
     // 买入时止盈止损必填
@@ -107,6 +108,7 @@ export class TradeController {
       quantity: body.quantity,
       tradeTime: new Date(body.tradeTime),
       notes: body.notes || '',
+      hkdToCnyRate: body.hkdToCnyRate,
       takeProfit: body.direction === 'BUY' ? body.takeProfit : null,
       stopLoss: body.direction === 'BUY' ? body.stopLoss : null,
     });
@@ -128,6 +130,7 @@ export class TradeController {
       notes: string;
       takeProfit: number | null;
       stopLoss: number | null;
+      hkdToCnyRate: number;
     }>,
   ) {
     const data: any = { ...body };

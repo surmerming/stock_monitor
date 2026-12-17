@@ -14,6 +14,9 @@ export interface QuoteResult {
   turnover: number;
   turnover_rate?: number;
   volume_ratio?: number;
+  provider_volume_ratio?: number;
+  quote_date?: string;
+  quote_time?: string;
   market_cap?: number;
   pe_ratio?: number;
   pe_ratio_dynamic?: number;
@@ -271,7 +274,7 @@ export class AkShareService {
       return null;
     }
     try {
-      const parts = line.split('=')[1].trim().replace(/^"|"$/g, '');
+      const parts = line.split('=')[1].trim().replace(/^"|"\s*;?$/g, '');
       const data = parts.split('~');
       if (data.length < 50) {
         return null;
@@ -280,11 +283,14 @@ export class AkShareService {
       // 腾讯接口的 35 是冗余的"价格/成交量/成交额"复合字段；37 才是
       // 标准成交额字段。A 股 field37 单位为万元，需乘 10000；港股/美股 field37
       // 本身已是元（HKD/USD），不再额外换算。
+      const quoteDate = data[30]?.match(/^(\d{4})[-/]?(\d{2})[-/]?(\d{2})(?:[ T]?(\d{2}):?(\d{2}):?(\d{2}))?$/);
       const rawTurnover = this.safeFloat(data[37]);
       const turnover = market === 'a_share' ? rawTurnover * 10_000 : rawTurnover;
 
       const result: QuoteResult = {
         symbol: data[2],
+        quote_date: quoteDate ? quoteDate.slice(1, 4).join('-') : undefined,
+        quote_time: quoteDate?.[4] ? quoteDate.slice(4, 7).join(':') : undefined,
         name: data[1],
         current_price: this.safeFloat(data[3]),
         prev_close: this.safeFloat(data[4]),
@@ -766,6 +772,7 @@ export class AkShareService {
       const ratio = this.safeFloat(response.data?.data?.f50, Number.NaN);
       if (Number.isFinite(ratio) && ratio >= 0) {
         quote.volume_ratio = ratio;
+        quote.provider_volume_ratio = ratio;
       }
     } catch (e: any) {
       this.logger.debug(`Volume ratio unavailable for ${prefix}${code}: ${e.message}`);
@@ -825,9 +832,13 @@ export class AkShareService {
     }
   }
 
+  getIndexQuotes(symbols: string[]): Promise<QuoteResult[]> {
+    return this.fetchMarketDataFromGtimg(symbols.map((symbol) => encodeURIComponent(symbol)));
+  }
+
   private async fetchMarketDataFromGtimg(symbols: string[]): Promise<QuoteResult[]> {
     try {
-      const url = `http://qt.gtimg.cn/q=${symbols.join(',')}`;
+      const url = `https://qt.gtimg.cn/q=${symbols.join(',')}`;
       const text = await this.fetchFromGtimg(url);
       const lines = text.trim().split('\n');
       const results: QuoteResult[] = [];
@@ -943,19 +954,22 @@ export class AkShareService {
     market: 'a_share' | 'hk' | 'us',
     period: string,
     range?: { start: string; end: string },
+    adjustment: 'qfq' | 'raw' = 'qfq',
   ): Promise<ChartQuote[] | null> {
     const endpoint = market === 'hk' ? 'hkfqkline' : market === 'us' ? 'usfqkline' : 'fqkline';
     const klinePeriod = period === 'weekly' ? 'week' : period === 'monthly' ? 'month' : 'day';
 
     // 美股需带交易所后缀（NASDAQ=.OQ / NYSE=.N），无后缀时接口只返回占位数据
-    const candidates = market === 'us' ? [`${symbol}.OQ`, `${symbol}.N`, symbol] : [symbol];
+    const usIndex = market === 'us' && ['usINX', 'usIXIC', 'usDJI'].includes(symbol);
+    const candidates = market === 'us' && !usIndex ? [`${symbol}.OQ`, `${symbol}.N`, symbol] : [symbol];
 
+    const host = market === 'a_share' ? 'ifzq.gtimg.cn' : 'web.ifzq.gtimg.cn';
     for (const candidate of candidates) {
       const variable = `kline_${period}qfq`;
-      const url = `https://web.ifzq.gtimg.cn/appstock/app/${endpoint}/get?_var=${variable}&param=${candidate},${klinePeriod},${range?.start ?? ''},${range?.end ?? ''},${range ? (market === 'us' ? 640 : 2000) : 320},qfq`;
+      const url = `https://${host}/appstock/app/${endpoint}/get?_var=${variable}&param=${candidate},${klinePeriod},${range?.start ?? ''},${range?.end ?? ''},${range ? (market === 'us' ? 640 : 2000) : 320},${adjustment === 'raw' ? '' : 'qfq'}`;
 
       try {
-        const response = await axios.get(url, { timeout: 15000 });
+        const response = await axios.get(url, { timeout: usIndex ? 5000 : 15000 });
         const payload =
           typeof response.data === 'string'
             ? JSON.parse(response.data.replace(new RegExp(`^${variable}=`), '').replace(/;$/, ''))
@@ -964,7 +978,9 @@ export class AkShareService {
         if (!node || typeof node !== 'object') continue;
 
         // qfq 响应的键名为 qfqday/qfqweek/qfqmonth，未复权为 day/week/month
-        const days: unknown[] = range
+        const days: unknown[] = adjustment === 'raw'
+          ? node[klinePeriod] ?? []
+          : range
           ? node[`qfq${klinePeriod}`] ?? []
           : node[`qfq${klinePeriod}`] ?? node[klinePeriod] ?? [];
         if (!Array.isArray(days) || days.length < 2) continue;
@@ -980,7 +996,7 @@ export class AkShareService {
           }))
           .filter(
             (day: ChartQuote) =>
-              !!range || // 回测保留异常记录，由引擎明确拒绝，不能悄悄删去交易日。
+              (!!range && adjustment === 'qfq') || // 回测保留异常记录，由引擎明确拒绝，不能悄悄删去交易日。
               (day.date &&
                 Number.isFinite(day.open) &&
                 Number.isFinite(day.close) &&
@@ -1893,6 +1909,16 @@ export class AkShareService {
       { start, end },
     );
     return { symbol, quotes: quotes ?? [] };
+  }
+
+  async getTradeDailyChart(symbol: string, start: string, end: string) {
+    const { prefix, code, market } = this.normalizeSymbol(symbol);
+    if (market !== 'a_share' && market !== 'hk' && market !== 'us') {
+      return { quotes: [], adjustment: null };
+    }
+    const adjustment = market === 'a_share' ? 'raw' : 'qfq';
+    const quotes = await this.fetchChartFromTencent(prefix + code, market, 'daily', { start, end }, adjustment);
+    return { quotes: quotes ?? [], adjustment };
   }
 
   async getChart(

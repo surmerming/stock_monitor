@@ -14,11 +14,13 @@ exports.DetailService = void 0;
 const common_1 = require("@nestjs/common");
 const akshare_service_1 = require("../akshare/akshare.service");
 const stock_service_1 = require("../stock/stock.service");
+const financial_statements_service_1 = require("./financial-statements.service");
 const cn_names_1 = require("../common/cn-names");
 let DetailService = DetailService_1 = class DetailService {
-    constructor(stockService, akShareService) {
+    constructor(stockService, akShareService, financialStatements) {
         this.stockService = stockService;
         this.akShareService = akShareService;
+        this.financialStatements = financialStatements;
         this.logger = new common_1.Logger(DetailService_1.name);
     }
     async getChart(rawSymbol, interval = '1m', _range = '1d') {
@@ -223,73 +225,16 @@ let DetailService = DetailService_1 = class DetailService {
             throw err;
         }
     }
-    async getFinancials(rawSymbol) {
-        const { akshare: symbol } = this.stockService.normalizeSymbol(rawSymbol);
-        try {
-            const incomeResult = await this.akShareService.getFinancial(symbol, 'income');
-            const balanceResult = await this.akShareService.getFinancial(symbol, 'balance');
-            const cashflowResult = await this.akShareService.getFinancial(symbol, 'cashflow');
-            const mapIncome = (r) => ({
-                date: r.report_date,
-                periodType: 'annual',
-                totalRevenue: r.total_revenue ?? null,
-                grossProfit: null,
-                operatingIncome: null,
-                netIncome: r.net_income ?? null,
-                ebit: null,
-                ebitda: null,
-                dilutedEPS: null,
-                basicEPS: r.eps ?? null,
-                costOfRevenue: null,
-                researchAndDevelopment: null,
-                sellingGeneralAndAdministration: null,
-            });
-            const mapBalance = (r) => ({
-                date: r.report_date,
-                periodType: 'annual',
-                totalAssets: null,
-                totalLiabilitiesNetMinorityInterest: null,
-                stockholdersEquity: null,
-                cashAndCashEquivalents: null,
-                totalDebt: null,
-                currentAssets: null,
-                currentLiabilities: null,
-                inventory: null,
-                receivables: null,
-            });
-            const mapCashflow = (r) => ({
-                date: r.report_date,
-                periodType: 'annual',
-                operatingCashFlow: null,
-                capitalExpenditure: null,
-                freeCashFlow: null,
-                investingCashFlow: null,
-                financingCashFlow: null,
-            });
-            return {
-                quarterly: {
-                    income: [],
-                    balance: [],
-                    cashflow: [],
-                },
-                annual: {
-                    income: incomeResult?.data?.map(mapIncome) || [],
-                    balance: balanceResult?.data?.map(mapBalance) || [],
-                    cashflow: cashflowResult?.data?.map(mapCashflow) || [],
-                },
-                earningsChart: null,
-            };
-        }
-        catch (err) {
-            this.logger.error(`Financials fetch error for ${symbol}: ${err.message}`);
-            throw err;
-        }
+    getFinancials(rawSymbol) {
+        const { display, market } = this.stockService.normalizeSymbol(rawSymbol);
+        return this.financialStatements.get(market, display);
     }
 };
 exports.DetailService = DetailService;
 exports.DetailService = DetailService = DetailService_1 = __decorate([
     (0, common_1.Injectable)(),
     __metadata("design:paramtypes", [stock_service_1.StockService,
-        akshare_service_1.AkShareService])
+        akshare_service_1.AkShareService,
+        financial_statements_service_1.FinancialStatementsService])
 ], DetailService);
 //# sourceMappingURL=detail.service.js.map

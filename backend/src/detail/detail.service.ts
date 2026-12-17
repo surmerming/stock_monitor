@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AkShareService, ChartQuote } from '../akshare/akshare.service';
 import { StockService } from '../stock/stock.service';
+import { FinancialStatementsService } from './financial-statements.service';
 import { getCnName } from '../common/cn-names';
 
 @Injectable()
@@ -10,6 +11,7 @@ export class DetailService {
   constructor(
     private readonly stockService: StockService,
     private readonly akShareService: AkShareService,
+    private readonly financialStatements: FinancialStatementsService,
   ) {}
 
   async getChart(
@@ -274,70 +276,8 @@ export class DetailService {
     }
   }
 
-  async getFinancials(rawSymbol: string) {
-    const { akshare: symbol } = this.stockService.normalizeSymbol(rawSymbol);
-
-    try {
-      const incomeResult = await this.akShareService.getFinancial(symbol, 'income');
-      const balanceResult = await this.akShareService.getFinancial(symbol, 'balance');
-      const cashflowResult = await this.akShareService.getFinancial(symbol, 'cashflow');
-
-      const mapIncome = (r: any) => ({
-        date: r.report_date,
-        periodType: 'annual',
-        totalRevenue: r.total_revenue ?? null,
-        grossProfit: null,
-        operatingIncome: null,
-        netIncome: r.net_income ?? null,
-        ebit: null,
-        ebitda: null,
-        dilutedEPS: null,
-        basicEPS: r.eps ?? null,
-        costOfRevenue: null,
-        researchAndDevelopment: null,
-        sellingGeneralAndAdministration: null,
-      });
-
-      const mapBalance = (r: any) => ({
-        date: r.report_date,
-        periodType: 'annual',
-        totalAssets: null,
-        totalLiabilitiesNetMinorityInterest: null,
-        stockholdersEquity: null,
-        cashAndCashEquivalents: null,
-        totalDebt: null,
-        currentAssets: null,
-        currentLiabilities: null,
-        inventory: null,
-        receivables: null,
-      });
-
-      const mapCashflow = (r: any) => ({
-        date: r.report_date,
-        periodType: 'annual',
-        operatingCashFlow: null,
-        capitalExpenditure: null,
-        freeCashFlow: null,
-        investingCashFlow: null,
-        financingCashFlow: null,
-      });
-
-      return {
-        quarterly: {
-          income: [],
-          balance: [],
-          cashflow: [],
-        },
-        annual: {
-          income: incomeResult?.data?.map(mapIncome) || [],
-          balance: balanceResult?.data?.map(mapBalance) || [],
-          cashflow: cashflowResult?.data?.map(mapCashflow) || [],
-        },
-        earningsChart: null,
-      };
-    } catch (err) {
-      this.logger.error(`Financials fetch error for ${symbol}: ${err.message}`);
-      throw err;
-    }
+  getFinancials(rawSymbol: string) {
+    const { display, market } = this.stockService.normalizeSymbol(rawSymbol);
+    return this.financialStatements.get(market, display);
   }
 }

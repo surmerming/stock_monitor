@@ -1,5 +1,8 @@
-import { Controller, Get, Param, Query, Request } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, Query, Request } from '@nestjs/common';
 import { ReviewService } from './review.service';
+import { StockService } from '../stock/stock.service';
+import { IntradayVolumeService } from './intraday-volume.service';
+import { DisclosuresService } from './disclosures.service';
 import { readdirSync, existsSync } from 'fs';
 import { resolve } from 'path';
 
@@ -8,7 +11,12 @@ const DAILY_REVIEW_DIR = resolve(process.cwd(), '..', 'daily_review');
 
 @Controller('review')
 export class ReviewController {
-  constructor(private readonly reviewService: ReviewService) {}
+  constructor(
+    private readonly reviewService: ReviewService,
+    private readonly disclosures: DisclosuresService,
+    private readonly stocks: StockService,
+    private readonly volumes: IntradayVolumeService,
+  ) {}
 
   // 每日复盘文件列表
   @Get('daily-files')
@@ -36,9 +44,52 @@ export class ReviewController {
     return this.reviewService.getMarketOverview();
   }
 
+  @Get('market-snapshot')
+  getMarketSnapshot(@Query('date') date?: string) {
+    if (
+      date &&
+      (!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !Number.isFinite(Date.parse(date)) ||
+        new Date(date).toISOString().slice(0, 10) !== date)
+    ) {
+      throw new BadRequestException('date must be YYYY-MM-DD');
+    }
+    return this.reviewService.getMarketSnapshot(date);
+  }
+
   @Get('sector-ranking')
   async getSectorRanking(@Query('market') market?: string) {
     return this.reviewService.getSectorRanking(market || 'us');
+  }
+
+  @Get('disclosures')
+  getDisclosures(@Request() request: any) {
+    return this.disclosures.forUser(request.user.userId);
+  }
+
+  @Get('disclosures/:symbol')
+  getStockDisclosures(@Param('symbol') symbol: string) {
+    return this.disclosures.forStock(symbol);
+  }
+
+  @Get('intraday-volume/:symbol')
+  getIntradayVolume(@Param('symbol') symbol: string) {
+    const { display, market } = this.stocks.normalizeSymbol(symbol);
+    return this.volumes.get(display, market);
+  }
+
+  @Get('stock-technicals/:symbol')
+  getStockTechnicals(@Param('symbol') symbol: string) {
+    return this.reviewService.getStockTechnicals(symbol);
+  }
+
+  @Get('trade-technicals/:symbol')
+  getTradeTechnicals(@Param('symbol') symbol: string, @Query('time') time: string) {
+    const instant = new Date(time);
+    if (typeof time !== 'string' || !/Z$/.test(time) || !Number.isFinite(instant.getTime())) {
+      throw new BadRequestException('time must be an ISO UTC timestamp');
+    }
+    return this.reviewService.getTradeTechnicals(symbol, instant);
   }
 
   @Get('stock/:symbol')

@@ -1,4 +1,4 @@
-import type { ValuationPlan, ResearchEvent, CaseSnapshot } from './research-model';
+import type { ValuationPlan, ResearchEvent, CaseSnapshot, OperatingMetric } from './research-model';
 export type ResearchStage = 'watching' | 'researching' | 'waiting';
 export const STAGES: Record<ResearchStage, string> = {
   watching: '一般关注',
@@ -35,6 +35,7 @@ export interface InvestmentCase {
   data: CaseData;
   valuation?: ValuationPlan | null;
   events?: ResearchEvent[] | null;
+  operatingMetrics?: OperatingMetric[] | null;
   history?: CaseSnapshot[] | null;
   version: number;
   updatedAt: string;

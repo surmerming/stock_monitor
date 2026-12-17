@@ -1,7 +1,113 @@
+import { EquityOwnershipService } from './equity-ownership.service';
 import { DetailService } from './detail.service';
 export declare class DetailController {
     private readonly detailService;
-    constructor(detailService: DetailService);
+    private readonly ownership;
+    constructor(detailService: DetailService, ownership: EquityOwnershipService);
+    getOwnership(symbol: string, date?: string): Promise<{
+        hk: {
+            availableDates: any[];
+            sourceUrl: string;
+            status: "ready";
+            reportDate: string;
+            rows: {
+                id: string;
+                name: string;
+                shareClass: string;
+                nature: string;
+                category: string;
+                direct: string;
+                noticeDate: string;
+                shares: number;
+                directShares: number;
+                percent: number;
+            }[];
+        };
+        supported: boolean;
+        pledgeSupported: boolean;
+        searchUrl: string;
+        holders: any[];
+        floating: any[];
+        snapshots: any[];
+        events: any[];
+        missing: any[];
+    } | {
+        missing: string[];
+        hk: {
+            reportDate: any;
+            availableDates: any[];
+            rows: any[];
+            sourceUrl: string;
+            status: "unavailable";
+        };
+        supported: boolean;
+        pledgeSupported: boolean;
+        searchUrl: string;
+        holders: any[];
+        floating: any[];
+        snapshots: any[];
+        events: any[];
+    } | {
+        searchUrl: string;
+        sec: {
+            status: "ready";
+            filings: (import("../common/sec-edgar").SecFiling & {
+                category: "beneficial" | "insider";
+            })[];
+        };
+        supported: boolean;
+        pledgeSupported: boolean;
+        holders: any[];
+        floating: any[];
+        snapshots: any[];
+        events: any[];
+        missing: any[];
+    } | {
+        missing: string[];
+        sec: {
+            status: "unavailable";
+            filings: any[];
+        };
+        supported: boolean;
+        pledgeSupported: boolean;
+        searchUrl: string;
+        holders: any[];
+        floating: any[];
+        snapshots: any[];
+        events: any[];
+    } | {
+        searchUrl: string;
+        supported: boolean;
+        pledgeSupported: boolean;
+        holders: any[];
+        floating: any[];
+        snapshots: any[];
+        events: any[];
+        missing: any[];
+    }>;
+    getHongKongPledges(symbol: string, page?: string): Promise<{
+        status: "ready";
+        events: {
+            id: string;
+            holder: string;
+            date: string;
+            reason: string;
+            code: string;
+            shares: number | null;
+            url: string;
+        }[];
+        searchUrl: string;
+        nextPage: number;
+        scanned: number;
+        total: number;
+    } | {
+        status: "unavailable";
+        events: any[];
+        searchUrl: string;
+        nextPage?: undefined;
+        scanned?: undefined;
+        total?: undefined;
+    }>;
     getChart(symbol: string, interval?: string, range?: string): Promise<{
         meta: {
             symbol: string;
@@ -128,50 +234,32 @@ export declare class DetailController {
         news: any[];
     }>;
     getFinancials(symbol: string): Promise<{
-        quarterly: {
-            income: any[];
-            balance: any[];
-            cashflow: any[];
-        };
         annual: {
-            income: {
-                date: any;
-                periodType: string;
-                totalRevenue: any;
-                grossProfit: any;
-                operatingIncome: any;
-                netIncome: any;
-                ebit: any;
-                ebitda: any;
-                dilutedEPS: any;
-                basicEPS: any;
-                costOfRevenue: any;
-                researchAndDevelopment: any;
-                sellingGeneralAndAdministration: any;
-            }[];
-            balance: {
-                date: any;
-                periodType: string;
-                totalAssets: any;
-                totalLiabilitiesNetMinorityInterest: any;
-                stockholdersEquity: any;
-                cashAndCashEquivalents: any;
-                totalDebt: any;
-                currentAssets: any;
-                currentLiabilities: any;
-                inventory: any;
-                receivables: any;
-            }[];
-            cashflow: {
-                date: any;
-                periodType: string;
-                operatingCashFlow: any;
-                capitalExpenditure: any;
-                freeCashFlow: any;
-                investingCashFlow: any;
-                financingCashFlow: any;
-            }[];
+            income: import("./financial-statements.service").FinancialRow[];
+            balance: import("./financial-statements.service").FinancialRow[];
+            cashflow: import("./financial-statements.service").FinancialRow[];
+        };
+        quarterly: {
+            income: import("./financial-statements.service").FinancialRow[];
+            balance: import("./financial-statements.service").FinancialRow[];
+            cashflow: import("./financial-statements.service").FinancialRow[];
+        };
+        status: string;
+        source: {
+            name: string;
+            url: string;
         };
         earningsChart: any;
+        interimLabel: string;
+        singleQuarter: {
+            income: import("./financial-statements.service").FinancialRow[];
+            balance: import("./financial-statements.service").FinancialRow[];
+            cashflow: import("./financial-statements.service").FinancialRow[];
+        };
+        trailingYear: {
+            income: import("./financial-statements.service").FinancialRow[];
+            balance: import("./financial-statements.service").FinancialRow[];
+            cashflow: import("./financial-statements.service").FinancialRow[];
+        };
     }>;
 }

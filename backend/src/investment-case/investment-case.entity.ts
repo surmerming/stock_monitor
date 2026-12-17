@@ -1,4 +1,4 @@
-import type { ValuationPlan, ResearchEvent, CaseSnapshot } from './research.types';
+import type { ValuationPlan, ResearchEvent, CaseSnapshot, OperatingMetric } from './research.types';
 import {
   Column,
   CreateDateColumn,
@@ -32,6 +32,7 @@ export class InvestmentCase {
   @Column({ type: 'json' }) data: CaseData;
   @Column({ type: 'json', nullable: true }) valuation: ValuationPlan | null;
   @Column({ type: 'json', nullable: true }) events: ResearchEvent[] | null;
+  @Column({ type: 'json', nullable: true }) operatingMetrics: OperatingMetric[] | null;
   @Column({ type: 'json', nullable: true }) history: CaseSnapshot[] | null;
   @Column({ default: 1 }) version: number;
   @CreateDateColumn() createdAt: Date;

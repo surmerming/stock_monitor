@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '../../utils/apiFetch';
 import { formatTurnover, formatPrice, formatDateTime } from '../../utils/format';
+import StockChart from '../../components/StockChart';
+import { TechnicalValues, type TradeTechnicalSnapshot } from '../../components/TechnicalSnapshot';
 import { useQuoteSSE } from '../../hooks/useQuoteSSE';
 
 function formatLocalDateTime(date: Date): string {
@@ -26,11 +28,12 @@ interface Trade {
   fee: number | null;
   /** 港股通：港币兑人民币汇率（price 是 HKD × rate = CNY） */
   hkdToCnyRate?: number | null;
+  hkdRateSource?: 'statement' | 'estimate' | null;
 }
 
 // 港股通 symbol 识别：4-5 位纯数字
 function isHkConnect(symbol: string): boolean {
-  return /^\d{4,5}$/.test(String(symbol).toUpperCase());
+  return /^(?:HK\d+|\d{4,5})$/i.test(symbol.trim());
 }
 
 // trade 的金额折算成 CNY（A股/ETF 直接用，港股通 × rate）
@@ -152,7 +155,47 @@ interface StockOption {
   stockName: string;
 }
 
+function TradeReplay({ trade, onClose }: { trade: Trade; onClose: () => void }) {
+  const [snapshot, setSnapshot] = useState<TradeTechnicalSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    const time = new Date(trade.tradeTime).toISOString();
+    apiFetch(`/api/review/trade-technicals/${encodeURIComponent(trade.symbol)}?time=${encodeURIComponent(time)}`)
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (!cancelled) setSnapshot(data); })
+      .catch(() => { if (!cancelled) setSnapshot(null); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [trade]);
+
+  return (
+    <div className="rv-modal" onClick={onClose}>
+      <section className="rv-modal__content rv-modal__content--xl" role="dialog" aria-modal="true"
+        aria-label="成交回看" onClick={(event) => event.stopPropagation()}>
+        <div className="rv-modal__header">
+          <h4 className="rv-modal__title">成交回看 · {trade.stockName || trade.symbol}</h4>
+          <button className="rv-modal__close" aria-label="关闭" onClick={onClose}>×</button>
+        </div>
+        <p>{formatDateTime(trade.tradeTime)} · {trade.direction === 'BUY' ? '买入' : '卖出'} · 成交价 {formatPrice(trade.price)}</p>
+        {loading && <p>加载历史日线…</p>}
+        {!loading && !snapshot && <p>历史日线暂不可用</p>}
+        {snapshot && <>
+          <p className="rv-sub">技术指标按成交前已完成的日线回算，图表含已发布的成交日日线。
+            {snapshot.adjustment === 'raw' && ' 图表使用未复权价格。'}
+            {snapshot.adjustment === 'qfq' && ' 图表使用当前前复权日线，除权后回算结果可能变化，成交价见上方记录。'}</p>
+          <TechnicalValues snapshot={snapshot} />
+          {snapshot.bars.length > 0 && <StockChart quotes={snapshot.bars} type="candle" height={300}
+            tradeMarker={{ date: snapshot.tradeDate, price: Number(trade.price), direction: trade.direction, showPriceLine: snapshot.adjustment === 'raw' }} />}
+        </>}
+      </section>
+    </div>
+  );
+}
+
 export default function TradeJournal() {
+  const [replayTrade, setReplayTrade] = useState<Trade | null>(null);
   const { quotes } = useQuoteSSE();
   const [trades, setTrades] = useState<Trade[]>([]);
   const [stats, setStats] = useState<TradeStats | null>(null);
@@ -1052,6 +1095,54 @@ export default function TradeJournal() {
                     {lots.reduce((s, l) => s + l.remaining, 0).toLocaleString()} 股
                   </span>
                 </div>
+                {selectedHolding &&
+                  (() => {
+                    const rate = holdingRate(selectedHolding);
+                    const labelStyle = { fontSize: 12, color: 'var(--text-dim, #999)' } as const;
+                    const valueStyle = { fontSize: 20, fontWeight: 600, marginTop: 4 } as const;
+                    return (
+                      <div
+                        style={{
+                          display: 'flex',
+                          gap: 28,
+                          flexWrap: 'wrap',
+                          alignItems: 'flex-end',
+                          padding: '12px 16px',
+                          marginBottom: 10,
+                          background: 'var(--bg-soft, #f6f7f9)',
+                          border: '1px solid var(--border, #ececec)',
+                          borderRadius: 10,
+                        }}
+                      >
+                        <div>
+                          <div style={labelStyle}>摊薄持仓均价</div>
+                          <div style={valueStyle}>
+                            ¥{formatPrice(selectedHolding.averageCostCny)}
+                            {rate !== 1 && (
+                              <span style={{ fontSize: 12, color: 'var(--text-dim, #999)', marginLeft: 8 }}>
+                                HKD {formatPrice(selectedHolding.averageCost)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={labelStyle}>摊薄总成本</div>
+                          <div style={valueStyle}>{formatTurnover(selectedHolding.totalCostCny)}</div>
+                        </div>
+                        <div>
+                          <div style={labelStyle}>剩余股数</div>
+                          <div style={valueStyle}>
+                            {selectedHolding.remainingQuantity.toLocaleString()}
+                          </div>
+                        </div>
+                        <div style={{ flex: 1, minWidth: 220 }}>
+                          <span style={{ fontSize: 12, color: 'var(--text-dim, #999)', lineHeight: 1.6 }}>
+                            未清仓卖出的盈亏已计入剩余持仓成本（卖亏抬升、卖盈摊低）；清仓（持仓归零）后累计重置，下次买入重新起算。
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 <div className="rv-journal__holdings-table-wrap">
                   <table className="rv-table__el">
                     <thead>
@@ -1060,7 +1151,6 @@ export default function TradeJournal() {
                         <th className="rv-table__th">买入价</th>
                         <th className="rv-table__th">买入数量</th>
                         <th className="rv-table__th">剩余数量</th>
-                        <th className="rv-table__th">剩余金额</th>
                         <th className="rv-table__th">止盈价</th>
                         <th className="rv-table__th">止损价</th>
                         <th className="rv-table__th">备注</th>
@@ -1090,14 +1180,6 @@ export default function TradeJournal() {
                               )}
                             </td>
                             <td className="rv-table__td rv-table__td--num">
-                              {formatTurnover(l.price * l.remaining * rate)}
-                              {rate !== 1 && (
-                                <span className="rv-sub">
-                                  HKD {formatTurnover(l.price * l.remaining)} × {rate.toFixed(4)}
-                                </span>
-                              )}
-                            </td>
-                            <td className="rv-table__td rv-table__td--num">
                               {l.takeProfit != null ? formatPrice(l.takeProfit) : '-'}
                             </td>
                             <td className="rv-table__td rv-table__td--num">
@@ -1110,7 +1192,7 @@ export default function TradeJournal() {
                       {lots.length === 0 && (
                         <tr>
                           <td
-                            colSpan={8}
+                            colSpan={7}
                             className="rv-table__td"
                             style={{ textAlign: 'center', color: 'var(--text-dim, #999)' }}
                           >
@@ -1256,7 +1338,8 @@ export default function TradeJournal() {
                     {formatTurnover(getCnyAmount(t))}
                     {isHkConnect(t.symbol) && t.hkdToCnyRate && (
                       <span className="rv-sub">
-                        HKD {formatTurnover(Number(t.price) * t.quantity)} × {Number(t.hkdToCnyRate).toFixed(4)}
+                        HKD {formatTurnover(Number(t.price) * t.quantity)} × {Number(t.hkdToCnyRate).toFixed(4)}{' '}
+                        {t.hkdRateSource === 'statement' ? '交割单' : t.hkdRateSource === 'estimate' ? '估算' : '历史记录'}
                       </span>
                     )}
                   </td>
@@ -1274,6 +1357,7 @@ export default function TradeJournal() {
                   </td>
                   <td className="rv-table__td rv-table__td--notes">{t.notes || '—'}</td>
                   <td className="rv-table__td">
+                    <button className="rv-btn rv-btn--sm" onClick={() => setReplayTrade(t)}>回看</button>
                     <button
                       className="rv-btn rv-btn--sm rv-btn--primary"
                       onClick={() => handleEdit(t)}
@@ -1294,6 +1378,7 @@ export default function TradeJournal() {
           </table>
         </div>
       )}
+      {replayTrade && <TradeReplay key={replayTrade.id} trade={replayTrade} onClose={() => setReplayTrade(null)} />}
     </div>
   );
 }

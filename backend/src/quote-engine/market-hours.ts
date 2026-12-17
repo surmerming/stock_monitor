@@ -3,12 +3,11 @@ export interface MarketSession {
   isTrading: boolean;
 }
 
-function getNowInTimezone(tz: string): {
+function getNowInTimezone(tz: string, now: Date): {
   hour: number;
   minute: number;
   dayOfWeek: number;
 } {
-  const now = new Date();
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
     year: 'numeric',
@@ -48,9 +47,9 @@ function inSession(
   return sessions.some(([sh, sm, eh, em]) => t >= sh * 60 + sm && t < eh * 60 + em);
 }
 
-export function getMarketSessions(): MarketSession[] {
-  const beijing = getNowInTimezone('Asia/Shanghai');
-  const newYork = getNowInTimezone('America/New_York');
+export function getMarketSessions(now = new Date()): MarketSession[] {
+  const beijing = getNowInTimezone('Asia/Shanghai', now);
+  const newYork = getNowInTimezone('America/New_York', now);
 
   return [
     {

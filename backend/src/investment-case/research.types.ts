@@ -44,3 +44,16 @@ export interface CaseSnapshot {
   archivedAt: string;
   reason: string;
 }
+
+export const METRIC_STAGES = ['业务驱动', '收入与利润', '营运与现金'] as const;
+export const METRIC_PERIODS = ['单季度', '半年度', '年度', '时点'] as const;
+
+export interface OperatingMetric {
+  name: string;
+  stage: (typeof METRIC_STAGES)[number];
+  period: (typeof METRIC_PERIODS)[number];
+  end: string;
+  value: number;
+  unit: string;
+  sourceUrl: string;
+}

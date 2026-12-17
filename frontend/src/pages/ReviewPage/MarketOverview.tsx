@@ -1,127 +1,193 @@
-import type { SentimentResult, SectorRotationItem } from '../../types';
+import type { SectorRotationItem } from '../../types';
 import { formatVolume, formatTurnover } from '../../utils/format';
 
-interface Props {
-  data: {
-    sentiment: SentimentResult | null;
-    sectorRanking: { gainers: SectorRotationItem[]; losers: SectorRotationItem[] };
-    marketTurnover: { total: number; sh: number; sz: number } | null;
-    moneyFlow: {
-      time: string;
-      mainNetFlow: number;
-      smallNetFlow: number;
-      mediumNetFlow: number;
-      largeNetFlow: number;
-      superNetFlow: number;
-    } | null;
-    hsgtFlow: {
-      north: { dealAmt: number; netDealAmt: number | null; date: string } | null;
-      south: { dealAmt: number; netDealAmt: number | null; date: string } | null;
-    } | null;
-  } | null;
-  loading: boolean;
+interface Scope {
+  turnover: number;
+  volume: number;
+  advancers: number;
+  decliners: number;
+  unchanged: number;
+  noTrade: number;
+  unclassified: number;
 }
 
-const LEVEL_LABEL: Record<string, string> = {
-  extreme_fear: '极度恐惧',
-  fear: '恐惧',
-  neutral: '中性',
-  greed: '贪婪',
-  extreme_greed: '极度贪婪',
-};
+export interface MarketOverviewData {
+  markets: {
+    name: string;
+    state: string;
+    indices: {
+      symbol: string;
+      name: string;
+      price: number | null;
+      changePercent: number | null;
+      date: string | null;
+      time: string | null;
+    }[];
+  }[];
+  snapshot: {
+    requestedDate: string;
+    status: 'ready' | 'pending' | 'unavailable';
+    snapshot: {
+      date: string;
+      collectedAt: string;
+      scopes: Record<'sh' | 'sz' | 'bj' | 'etf', Scope>;
+      limits: { up: number | null; down: number | null };
+    } | null;
+    comparison: {
+      previousDate: string | null;
+      previousPercent: number | null;
+      average20Percent: number | null;
+      historyCount: number;
+    };
+  };
+  sectorRanking: { gainers: SectorRotationItem[]; losers: SectorRotationItem[] };
+  moneyFlow: {
+    time: string;
+    mainNetFlow: number;
+    smallNetFlow: number;
+    mediumNetFlow: number;
+    largeNetFlow: number;
+    superNetFlow: number;
+  } | null;
+  hsgtFlow: {
+    north: { dealAmt: number; netDealAmt: number | null; date: string } | null;
+    south: { dealAmt: number; netDealAmt: number | null; date: string } | null;
+  } | null;
+}
 
-const LEVEL_COLOR: Record<string, string> = {
-  extreme_fear: '#e74c3c',
-  fear: '#e67e22',
-  neutral: '#f5a623',
-  greed: '#2ecc71',
-  extreme_greed: '#27ae60',
-};
+const number = (value: number) => value.toLocaleString('zh-CN');
+const percent = (value: number | null) =>
+  value === null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 
-export default function MarketOverview({ data, loading }: Props) {
-  if (loading && !data) {
-    return <div className="rv-market rv-skeleton">加载市场数据中...</div>;
-  }
-  if (
-    !data?.sentiment?.gauge ||
-    !data.sentiment.breadth ||
-    !data.sentiment.volume ||
-    !Array.isArray(data.sentiment.indices)
-  ) {
-    return <div className="rv-market rv-empty">暂无市场数据</div>;
-  }
+export default function MarketOverview({
+  data,
+  loading,
+}: {
+  data: MarketOverviewData | null;
+  loading: boolean;
+}) {
+  if (loading && !data) return <div className="rv-market rv-skeleton">加载市场数据中...</div>;
+  if (!data) return <div className="rv-market rv-empty">暂无市场数据</div>;
 
-  const { sentiment } = data;
-  const gaugeColor = LEVEL_COLOR[sentiment.gauge.level] || '#f5a623';
+  const { snapshot, status, comparison, requestedDate } = data.snapshot;
+  const scopeList = snapshot ? [snapshot.scopes.sh, snapshot.scopes.sz, snapshot.scopes.bj] : [];
+  const total = (key: keyof Scope) => scopeList.reduce((sum, scope) => sum + scope[key], 0);
 
   return (
     <div className="rv-market">
-      <h3 className="rv-section-title">今日市场总览</h3>
-
-      <div className="rv-market__grid rv-market__grid--indices">
-        {/* Indices */}
-        <div className="rv-market__card rv-market__card--indices">
-          <h4 className="rv-market__card-title">主要指数</h4>
-          <div className="rv-market__indices">
-            {sentiment.indices.map((idx) => {
-              const isUp = idx.changePercent >= 0;
-              return (
+      <h3 className="rv-section-title">市场总览</h3>
+      <div className="rv-market__market-grid">
+        {data.markets.map((market) => (
+          <div className="rv-market__card" key={market.name}>
+            <div className="rv-market__card-heading">
+              <h4 className="rv-market__card-title">{market.name}</h4>
+              <span className="rv-market__meta">{market.state}</span>
+            </div>
+            <div className="rv-market__indices">
+              {market.indices.map((index) => (
                 <div
-                  key={idx.symbol}
-                  className={`rv-market__index rv-market__index--${isUp ? 'up' : 'down'}`}
+                  key={index.symbol}
+                  className={`rv-market__index rv-market__index--${(index.changePercent ?? 0) >= 0 ? 'up' : 'down'}`}
                 >
-                  <span className="rv-market__index-name">{idx.name}</span>
-                  <span className="rv-market__index-price">{idx.price.toFixed(2)}</span>
-                  <span className="rv-market__index-change">
-                    {isUp ? '+' : ''}
-                    {idx.changePercent.toFixed(2)}%
-                  </span>
+                  <span className="rv-market__index-name">{index.name}</span>
+                  <span className="rv-market__index-price">{index.price?.toFixed(2) ?? '—'}</span>
+                  <span className="rv-market__index-change">{percent(index.changePercent)}</span>
+                  <small className="rv-market__index-asof">
+                    <span>{index.date ?? '日期未获取'}</span>
+                    {index.time && <span>{index.time}</span>}
+                  </small>
                 </div>
-              );
-            })}
+              ))}
+            </div>
           </div>
+        ))}
+      </div>
+      <div className="rv-market__card rv-market__snapshot">
+        <div className="rv-market__card-heading">
+          <h4 className="rv-market__card-title">A 股盘后快照</h4>
+          {snapshot && <span className="rv-market__meta">{snapshot.date} · 通达信盘后包</span>}
         </div>
+        {status !== 'ready' && (
+          <p className="rv-market__meta">
+            {requestedDate}{' '}
+            {status === 'unavailable' ? '盘后数据采集失败。' : '盘后包待更新或当日休市。'}
+            {snapshot && `最近快照 ${snapshot.date}。`}
+          </p>
+        )}
+        {snapshot && (
+          <>
+            <p className="rv-market__meta rv-market__snapshot-note">
+              普通股按代码范围统计 · 采集于{' '}
+              {new Date(snapshot.collectedAt).toLocaleString('zh-CN', {
+                timeZone: 'Asia/Shanghai',
+              })}
+              （北京时间）
+            </p>
+            <div className="rv-market__market-grid rv-market__metrics">
+              <div>
+                <h4>普通股成交</h4>
+                <div className="rv-market__volume-main">
+                  <strong className="rv-market__volume-val">
+                    {formatTurnover(total('turnover'))}
+                  </strong>
+                  <span className="rv-market__meta">元</span>
+                </div>
+                <p>{formatVolume(total('volume'))} 股</p>
+                <p>
+                  较上一快照{comparison.previousDate ? `（${comparison.previousDate}）` : ''}{' '}
+                  {percent(comparison.previousPercent)}
+                </p>
+                <p>
+                  较前 20 份快照均值 {percent(comparison.average20Percent)}
+                  {comparison.historyCount < 20 && `（已有 ${comparison.historyCount} 份）`}
+                </p>
+              </div>
+              <div>
+                <h4>普通股涨跌分布</h4>
+                <p className="rv-market__breadth-stats">
+                  <span className="rv-market__breadth-up">上涨 {number(total('advancers'))}</span>
+                  <span className="rv-market__breadth-down">下跌 {number(total('decliners'))}</span>
+                  <span>平盘 {number(total('unchanged'))}</span>
+                </p>
+                <p>
+                  有记录{' '}
+                  {number(
+                    total('advancers') +
+                      total('decliners') +
+                      total('unchanged') +
+                      total('noTrade') +
+                      total('unclassified'),
+                  )}{' '}
+                  · 无成交 {number(total('noTrade'))} · 价格缺失 {number(total('unclassified'))}
+                </p>
+                <p>
+                  东财池 · 涨停 {snapshot.limits.up ?? '未获取'} · 跌停{' '}
+                  {snapshot.limits.down ?? '未获取'}
+                </p>
+              </div>
+              <div>
+                <h4>分市场成交额</h4>
+                <dl className="rv-market__market-values">
+                  <dt>沪市普通股</dt>
+                  <dd>{formatTurnover(snapshot.scopes.sh.turnover)} 元</dd>
+                  <dt>深市普通股</dt>
+                  <dd>{formatTurnover(snapshot.scopes.sz.turnover)} 元</dd>
+                  <dt>北交所普通股</dt>
+                  <dd>{formatTurnover(snapshot.scopes.bj.turnover)} 元</dd>
+                  <dt>沪深 ETF</dt>
+                  <dd>
+                    <span>{formatTurnover(snapshot.scopes.etf.turnover)} 元</span>
+                    {' · '}
+                    <span>{formatVolume(snapshot.scopes.etf.volume)} 份</span>
+                  </dd>
+                </dl>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="rv-market__grid rv-market__grid--funds">
-        {/* Volume */}
-        <div className="rv-market__card">
-          <h4 className="rv-market__card-title">成交量分析</h4>
-          <div className="rv-market__volume">
-            <div className="rv-market__volume-main">
-              <span className="rv-market__volume-val">
-                {formatVolume(sentiment.volume.totalVolume)}
-              </span>
-              <span
-                className={`rv-market__volume-level rv-market__volume-level--${sentiment.volume.volumeLevel}`}
-              >
-                量比 {sentiment.volume.volumeRatio.toFixed(2)}
-              </span>
-            </div>
-            <div className="rv-market__volume-avg">
-              均量: {formatVolume(sentiment.volume.avgVolume)}
-            </div>
-          </div>
-        </div>
-
-        {/* 市场成交额 */}
-        {data.marketTurnover && (
-          <div className="rv-market__card">
-            <h4 className="rv-market__card-title">市场成交额</h4>
-            <div className="rv-market__volume">
-              <div className="rv-market__volume-main">
-                <span className="rv-market__volume-val">
-                  {formatTurnover(data.marketTurnover.total)}
-                </span>
-              </div>
-              <div className="rv-market__volume-avg">
-                沪 {formatTurnover(data.marketTurnover.sh)} · 深{' '}
-                {formatTurnover(data.marketTurnover.sz)}
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* 资金流向 */}
         {data.moneyFlow && (
           <div className="rv-market__card">
@@ -186,64 +252,6 @@ export default function MarketOverview({ data, loading }: Props) {
               <div className="rv-market__volume-avg">
                 成交额 {formatTurnover(data.hsgtFlow.south.dealAmt)}
               </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="rv-market__grid rv-market__grid--sentiment">
-        {/* Sentiment Gauge */}
-        <div className="rv-market__card rv-market__card--gauge">
-          <div className="rv-market__gauge">
-            <div className="rv-market__gauge-score" style={{ color: gaugeColor }}>
-              {sentiment.gauge.score}
-            </div>
-            <div className="rv-market__gauge-label" style={{ color: gaugeColor }}>
-              {LEVEL_LABEL[sentiment.gauge.level] || sentiment.gauge.label}
-            </div>
-            <div className="rv-market__gauge-bar">
-              <div
-                className="rv-market__gauge-fill"
-                style={{ width: `${sentiment.gauge.score}%`, background: gaugeColor }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Breadth */}
-        <div className="rv-market__card">
-          <h4 className="rv-market__card-title">市场宽度</h4>
-          <div className="rv-market__breadth">
-            <div className="rv-market__breadth-row">
-              <span className="rv-market__breadth-up">▲ {sentiment.breadth.advancers}</span>
-              <div className="rv-market__breadth-bar">
-                <div
-                  className="rv-market__breadth-fill"
-                  style={{ width: `${sentiment.breadth.advanceRatio}%` }}
-                />
-              </div>
-              <span className="rv-market__breadth-down">▼ {sentiment.breadth.decliners}</span>
-            </div>
-            <div className="rv-market__breadth-stats">
-              <span>MA50上方: {sentiment.breadth.aboveMa50Pct.toFixed(0)}%</span>
-              <span>新高: {sentiment.breadth.newHighs}</span>
-              <span>新低: {sentiment.breadth.newLows}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* VIX */}
-        {sentiment.vix && (
-          <div className="rv-market__card">
-            <h4 className="rv-market__card-title">VIX 恐慌指数</h4>
-            <div className={`rv-market__vix rv-market__vix--${sentiment.vix.level}`}>
-              <span className="rv-market__vix-val">{sentiment.vix.current.toFixed(2)}</span>
-              <span
-                className={`rv-market__vix-change ${sentiment.vix.change >= 0 ? 'up' : 'down'}`}
-              >
-                {sentiment.vix.change >= 0 ? '+' : ''}
-                {sentiment.vix.changePercent.toFixed(2)}%
-              </span>
             </div>
           </div>
         )}

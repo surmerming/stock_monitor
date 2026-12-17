@@ -27,6 +27,7 @@ describe('AkShareService Tencent quote parsing', () => {
     fields[4] = '10.00';
     fields[5] = '10.10';
     fields[6] = '123456';
+    fields[30] = '20261203161427';
     fields[31] = '0.50';
     fields[32] = '5.00';
     fields[33] = '10.80';
@@ -41,6 +42,8 @@ describe('AkShareService Tencent quote parsing', () => {
     const service = new AkShareService();
     const quote = (service as any).parseGtimgData(`v_sh600000="${fields.join('~')}";`);
 
+    expect(quote.quote_date).toBe('2026-12-03');
+    expect(quote.quote_time).toBe('16:14:27');
     expect(quote.turnover).toBe(129629400);
     expect(quote.turnover_rate).toBe(1.23);
     expect(quote.pe_ratio).toBe(15.67);

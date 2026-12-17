@@ -126,6 +126,7 @@ export class DailyReviewService {
       generatedAt: body.meta?.generatedAt ?? new Date().toISOString(),
       fileSize: body.content.length,
       plan: body.meta?.plan ?? row?.meta?.plan ?? null,
+      marketSnapshot: body.meta?.marketSnapshot,
     };
     if (row) {
       row.content = body.content;

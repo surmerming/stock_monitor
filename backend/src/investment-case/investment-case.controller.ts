@@ -28,6 +28,15 @@ export class InvestmentCaseController {
   ) {
     return this.service.saveValuation(req.user.userId, symbol, body);
   }
+  @Put(':symbol/operating-metrics')
+  operatingMetric(
+    @Request() req: { user: { userId: number } },
+    @Param('symbol') symbol: string,
+    @Body() body: unknown,
+  ) {
+    return this.service.saveOperatingMetric(req.user.userId, symbol, body);
+  }
+
   @Post(':symbol/events')
   createEvent(
     @Request() req: { user: { userId: number } },
